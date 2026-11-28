@@ -84,10 +84,12 @@ box#vertical-tabs {
   --tab-min-height: max(calc(32px * var(--tf-density)), calc(var(--tf-font-size) + 10px));
 }
 
-.tabbrowser-tab > .tab-stack > .tab-content {
-  /* Apply half the spacing adjustment to keep titles readable in compact mode. */
+#tabbrowser-tabs {
+  /* Use a smaller adjustment for tab content and pinned tiles than for spacing. */
   --textfox-tab-content-scale: calc((1 + var(--tf-density)) / 2);
+}
 
+.tabbrowser-tab > .tab-stack > .tab-content {
   .tab-label {
     font-size: calc(var(--tf-font-size) * var(--textfox-tab-content-scale));
   }
@@ -103,7 +105,7 @@ box#vertical-tabs {
    pinned section's splitter use the same row geometry. */
 @media not -moz-pref("sidebar.visibility", "expand-on-hover") {
   #vertical-tabs > #tabbrowser-tabs[orient="vertical"][expanded] > #pinned-tabs-container {
-    --textfox-pinned-tile-size: clamp(48px, 28cqi, 72px);
+    --textfox-pinned-tile-size: calc(clamp(48px, 28cqi, 72px) * var(--textfox-tab-content-scale));
     --tab-pinned-min-width-expanded: calc(var(--textfox-pinned-tile-size) + 2 * var(--tab-pinned-margin-inline-expanded)) !important;
     --tab-height-with-margin-padding: calc(var(--textfox-pinned-tile-size) + 2 * var(--tab-block-margin) + 5px) !important;
 

@@ -339,18 +339,24 @@ return (async () => {
 })();
 """)
         assert all(abs(width - 32) <= 1 for width in painted_widths), painted_widths
-        for density, icon_size in ((0, 32), (1, 28), (2, 36)):
+        tile_widths = []
+        for density, icon_size in ((1, 28), (0, 32), (2, 36)):
             execute('Services.prefs.setIntPref("browser.uidensity", arguments[0]);', density)
             pins = execute(read)
-            rows = [pin["row"] for pin in pins]
-            assert len(rows) == 6 and rows[0] == rows[2] < rows[3] == rows[5], (density, rows)
+            assert len(pins) == 6, (density, pins)
+            tile_widths.append(pins[0]["width"])
+            if density == 0:
+                rows = [pin["row"] for pin in pins]
+                assert rows[0] == rows[2] < rows[3] == rows[5], rows
             assert all(
-                pin["nativeGrid"] and pin["width"] >= 48
+                pin["nativeGrid"] and pin["width"] > icon_size
                 and abs(pin["width"] - pin["height"]) < 0.1
                 and pin["icon"] == [icon_size, icon_size]
                 and all(abs(offset) < 1 for offset in pin["center"])
                 for pin in pins
             ), (density, pins)
+        assert tile_widths[0] < tile_widths[1] < tile_widths[2], tile_widths
+        execute('Services.prefs.setIntPref("browser.uidensity", 0);')
         execute('document.getElementById("vertical-tabs").style.maxInlineSize = "142px";')
         rows = [pin["row"] for pin in execute(read)]
         assert rows[0] == rows[1] < rows[2] == rows[3] < rows[4] == rows[5], rows
@@ -369,7 +375,7 @@ if (controller.sidebarMain.expanded) controller.handleToolbarButtonClick();
         lambda expanded: not expanded,
         "collapsed sidebar after pinned grid checks",
     )
-    print("PASS expanded pinned grid has square tiles, centered icons and responsive columns")
+    print("PASS expanded pinned tiles and icons scale together and columns reflow")
 
 
 def check_pinned_favicon_cache(execute):
