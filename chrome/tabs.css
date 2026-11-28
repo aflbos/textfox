@@ -84,6 +84,21 @@ box#vertical-tabs {
   --tab-min-height: max(calc(32px * var(--tf-density)), calc(var(--tf-font-size) + 10px));
 }
 
+.tabbrowser-tab > .tab-stack > .tab-content {
+  /* Apply half the spacing adjustment to keep titles readable in compact mode. */
+  --textfox-tab-content-scale: calc((1 + var(--tf-density)) / 2);
+
+  .tab-label {
+    font-size: calc(var(--tf-font-size) * var(--textfox-tab-content-scale));
+  }
+
+  /* Keep the native icon slots and the loading animation's sprite geometry. */
+  .tab-icon-stack > *,
+  > .tab-close-button {
+    scale: var(--textfox-tab-content-scale);
+  }
+}
+
 /* Size the tiles through Gecko's grid variables so drag and drop and the
    pinned section's splitter use the same row geometry. */
 @media not -moz-pref("sidebar.visibility", "expand-on-hover") {

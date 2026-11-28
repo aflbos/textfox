@@ -200,13 +200,20 @@ return { before, after, focus, hovered, idleBackground };
 
 
 def check_density(execute, *, vertical=False):
+    execute("""
+gBrowser.setIcon(gBrowser.selectedTab, "chrome://global/skin/icons/settings.svg");
+""")
     read_sizes = """
 const css = (selector) => getComputedStyle(document.querySelector(selector));
 const height = (element) => element.getBoundingClientRect().height;
+const tab = gBrowser.selectedTab;
 return {
   address: height(document.querySelector("#urlbar")),
   navbarPadding: parseFloat(css("#nav-bar").paddingTop),
-  tab: height(gBrowser.selectedTab),
+  tab: height(tab),
+  tabTitle: parseFloat(getComputedStyle(tab.querySelector(".tab-label")).fontSize),
+  tabIcon: height(tab.querySelector(".tab-icon-image")),
+  tabClose: height(tab.querySelector(".tab-close-button")),
   font: css("#urlbar-input").fontSize,
   ...(arguments[0] && {
     sidebarMargin: parseFloat(css("#vertical-tabs").marginTop),
@@ -226,7 +233,7 @@ return {
     assert len({size["font"] for size in sizes}) == 1, sizes
     for key in sizes[0].keys() - {"font"}:
         assert sizes[0][key] < sizes[1][key] < sizes[2][key], (key, sizes)
-    print(f"PASS compact, standard and comfortable spacing ({'vertical' if vertical else 'horizontal'})")
+    print(f"PASS density scales spacing, tab titles and icons ({'vertical' if vertical else 'horizontal'})")
 
 
 def check_frame_spacing(execute):
@@ -332,7 +339,7 @@ return (async () => {
 })();
 """)
         assert all(abs(width - 32) <= 1 for width in painted_widths), painted_widths
-        for density in (0, 1, 2):
+        for density, icon_size in ((0, 32), (1, 28), (2, 36)):
             execute('Services.prefs.setIntPref("browser.uidensity", arguments[0]);', density)
             pins = execute(read)
             rows = [pin["row"] for pin in pins]
@@ -340,7 +347,7 @@ return (async () => {
             assert all(
                 pin["nativeGrid"] and pin["width"] >= 48
                 and abs(pin["width"] - pin["height"]) < 0.1
-                and pin["icon"] == [32, 32]
+                and pin["icon"] == [icon_size, icon_size]
                 and all(abs(offset) < 1 for offset in pin["center"])
                 for pin in pins
             ), (density, pins)
@@ -449,7 +456,7 @@ gBrowser.pinTab(tab);
 return tab.linkedPanel;
 """)
     heights = []
-    for density in (0.75, 1, 1.25):
+    for density, icon_size in ((0.75, 14), (1, 16), (1.25, 18)):
         frames = execute("""
 document.documentElement.style.setProperty("--tf-density", arguments[0]);
 const tabs = document.getElementById("tabbrowser-tabs");
@@ -469,7 +476,7 @@ return [selected, pinned].map(tab => {
 });
 """, density, pinned)
         assert frames and all(
-            frame["square"] and frame["icon"] == [16, 16]
+            frame["square"] and frame["icon"] == [icon_size, icon_size]
             and abs(frame["x"]) < 1 and abs(frame["y"]) < 1
             for frame in frames
         ), (density, frames)
@@ -659,6 +666,7 @@ Services.prefs.setBoolPref("textfox.sine.hideSidebarTools", true);
         return execute("""
 const navbar = document.querySelector("#nav-bar");
 const toolbar = getComputedStyle(navbar);
+const tabTitle = gBrowser.selectedTab.querySelector(".tab-label");
 const sidebarTools = window.SidebarController.sidebarMain?.shadowRoot?.querySelector(".buttons-wrapper");
 if (!sidebarTools) return null;
 return [
@@ -666,13 +674,14 @@ return [
   toolbar.borderTopWidth,
   getComputedStyle(navbar, "::before").display,
   getComputedStyle(document.getElementById("urlbar-input")).fontSize,
+  getComputedStyle(tabTitle).fontSize,
   toolbar.borderRadius,
   toolbar.transitionDuration,
   getComputedStyle(sidebarTools).display,
 ];
 """)
 
-    enabled = ["3px", "3px", "none", "16px", "8px", "0s", "none"]
+    enabled = ["3px", "3px", "none", "16px", "14px", "8px", "0s", "none"]
     wait_for(read_styles, lambda styles: styles == enabled, "Sine preferences")
     execute("""
 Services.prefs.setStringPref("textfox.sine.density", "browser");
@@ -683,7 +692,7 @@ Services.prefs.setStringPref("textfox.sine.rounding", "theme");
 Services.prefs.setBoolPref("textfox.sine.disableMotion", false);
 Services.prefs.setBoolPref("textfox.sine.hideSidebarTools", false);
 """)
-    defaults = ["5px", "2px", "flex", "14px", "0px", "0.2s", "flex"]
+    defaults = ["5px", "2px", "flex", "14px", "15.75px", "0px", "0.2s", "flex"]
     wait_for(read_styles, lambda styles: styles == defaults, "Sine defaults")
     print("PASS Sine appearance preferences override and restore theme defaults")
 
