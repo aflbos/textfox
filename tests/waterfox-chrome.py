@@ -1184,6 +1184,34 @@ delete window.textfoxTestDrag;
     print(f"PASS {orientation} drag stays centered, highlights the native drop edge and clears on drop")
 
 
+def check_native_moves_across_groups(execute):
+    state = execute("""
+const selected = gBrowser.selectedTab;
+const [tab, member] = Array.from({ length: 2 }, () =>
+  gBrowser.addTrustedTab("about:blank", { skipAnimation: true })
+);
+const group = gBrowser.addTabGroup([member], { insertBefore: member });
+try {
+  gBrowser.selectedTab = tab;
+  gBrowser.moveTabForward();
+  const entered = tab.group === group && tab._tPos < member._tPos;
+  gBrowser.moveTabBackward();
+  const left = !tab.group && tab._tPos < member._tPos;
+  group.collapsed = true;
+  gBrowser.moveTabForward();
+  const skippedForward = !tab.group && tab._tPos > member._tPos;
+  gBrowser.moveTabBackward();
+  const skippedBackward = !tab.group && tab._tPos < member._tPos;
+  return [entered, left, skippedForward, skippedBackward, gBrowser.selectedTab === tab];
+} finally {
+  gBrowser.selectedTab = selected;
+  for (const item of [tab, member]) gBrowser.removeTab(item, { animate: false });
+}
+""")
+    assert state == [True, True, True, True, True], state
+    print("PASS native tab movement enters, leaves, and skips groups with Textfox loaded")
+
+
 def check_tab_move_menu(execute, orientation):
     execute((ROOT / "chrome/tab-move-menu.uc.js").read_text(encoding="utf-8"))
     state = execute("""
@@ -1700,6 +1728,7 @@ def main():
         check_compact_frame_titles(execute)
         check_tab_drop_position(execute, "horizontal")
         check_tab_move_menu(execute, "horizontal")
+        check_native_moves_across_groups(execute)
     with gecko_profile(browser, preferences=PREFERENCES, theme_dir=ROOT) as (_, _, execute):
         info = execute("return [Services.appinfo.name, Services.appinfo.version];")
         if info[0].lower() != "waterfox":

@@ -228,7 +228,13 @@
     const nativeMove = browser[method];
     let moveSelected;
     if (typeof nativeMove === "function") {
-      moveSelected = () => getMove(browser.selectedTab, direction)?.();
+      moveSelected = () => {
+        const tab = browser.selectedTab;
+        if (!tab?.pinned && !window.TreeTabsDnD?._isEnabled?.(tabs)) {
+          return nativeMove.call(browser);
+        }
+        return getMove(tab, direction)?.();
+      };
       browser[method] = moveSelected;
 
       const key = document.createXULElement("key");
