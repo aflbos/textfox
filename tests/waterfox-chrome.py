@@ -1443,6 +1443,55 @@ return (async () => {
     print("PASS independent tree colors persist in the session and follow the root in both sidebar modes")
 
 
+def check_shift_preserves_native_drops(execute):
+    state = execute("""
+const [source, target] = Array.from({ length: 2 }, () =>
+  gBrowser.addTrustedTab("about:blank", { skipAnimation: true })
+);
+const transfer = new DataTransfer();
+const eventAt = (type, node, offset = 0.5, shiftKey = true) => {
+  const box = node.getBoundingClientRect();
+  const x = Math.round(box.left + box.width / 2);
+  const y = Math.round(box.top + box.height * offset);
+  return new DragEvent(type, {
+    bubbles: true, cancelable: true, dataTransfer: transfer, shiftKey, clientX: x, clientY: y,
+    screenX: window.mozInnerScreenX + x, screenY: window.mozInnerScreenY + y,
+  });
+};
+try {
+  const reachesBrowser = (destination, effect) => {
+    let reached = false;
+    const observe = event => {
+      reached = true;
+      event.stopPropagation();
+    };
+    window.addEventListener("drop", observe, { capture: true, once: true });
+    transfer.dropEffect = effect;
+    destination.dispatchEvent(eventAt("drop", destination));
+    window.removeEventListener("drop", observe, true);
+    return reached && transfer.dropEffect === effect;
+  };
+  source.dispatchEvent(eventAt("dragstart", source, 0.5, false));
+  const copy = reachesBrowser(target, "copy");
+  const outside = reachesBrowser(document.getElementById("nav-bar"), "move");
+  source.toggleAttribute("multiselected", true);
+  const multiselect = reachesBrowser(target, "move");
+  source.removeAttribute("multiselected");
+  source.dispatchEvent(eventAt("dragend", source));
+  gBrowser.pinTab(source);
+  gBrowser.pinTab(target);
+  source.dispatchEvent(eventAt("dragstart", source, 0.5, false));
+  const pinned = reachesBrowser(target, "move");
+  source.dispatchEvent(eventAt("dragend", source));
+  return [copy, outside, multiselect, pinned];
+} finally {
+  for (const item of [source, target]) gBrowser.removeTab(item, { animate: false });
+}
+""")
+    assert state == [True, True, True, True], state
+    print("PASS Shift leaves copy, multiselection, pinned and non-tab-strip drops to Waterfox")
+
+
 def check_shift_drop_requires_parent(execute):
     state = execute("""
 return (async () => {
@@ -1657,6 +1706,7 @@ drag.eventAt = (type, index) => {
   const y = Math.round(box.top + box.height / 2);
   return new DragEvent(type, {
     bubbles: true, cancelable: true, dataTransfer: transfer, clientX: x, clientY: y,
+    shiftKey: type !== "dragstart",
     screenX: window.mozInnerScreenX + x, screenY: window.mozInnerScreenY + y,
   });
 };
@@ -1706,7 +1756,7 @@ delete window.textfoxTestPins;
 const controller = window.SidebarController;
 if (controller.sidebarMain.expanded) controller.handleToolbarButtonClick();
 """)
-    print("PASS pinned drop marker follows the destination slot across rows")
+    print("PASS Shift-drag reorders pinned tabs across rows with the correct drop marker")
 
 
 def main():
@@ -1754,6 +1804,7 @@ def main():
         check_frame_spacing(execute)
         check_tab_drop_position(execute, "vertical")
         check_shift_drop_requires_parent(execute)
+        check_shift_preserves_native_drops(execute)
         check_tree_reorder_keeps_root(execute)
         check_compact_frame_titles(execute, vertical=True)
         check_expanded_pinned_grid(execute)

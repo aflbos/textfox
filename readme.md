@@ -52,7 +52,8 @@ _a firefox theme for the tui enthusiast_
 >   Ao reordenar abas na mesma janela, o Textfox mostra uma linha no destino.
 >   Nas abas em árvore, arraste normalmente para reordenar. Para soltar como
 >   filha, segure Shift sobre o centro da aba de destino até aparecer um contorno.
->   Com Shift pressionado, soltar fora de um destino válido cancela o movimento.
+>   Na faixa de abas da mesma janela, soltar uma aba de árvore fora de um
+>   destino válido com Shift cancela o movimento.
 >   Também é possível vincular uma aba existente com **Tornar filha de**, no menu
 >   de contexto da aba.
 >   Na grade de fixadas, a linha acompanha a posição entre blocos e fileiras.

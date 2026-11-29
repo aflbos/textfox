@@ -30,10 +30,17 @@
   const nativePlacementBetween = treeDnD?._placementBetween;
   const centeredDrags = new WeakSet();
   const rootPlacements = new WeakSet();
+  const rejectedDrops = new WeakSet();
 
   function isLocalMove(container, event, dragged) {
     return container === tabs && dragged?.container === tabs && !dragged.multiselected &&
       !dragged._dragData?.fromTabList && dragAndDrop?.getDropEffectForTabDrag(event) === "move";
+  }
+
+  function isTreeAttachmentMove(container, event, dragged) {
+    return typeof nativeAttachTarget === "function" && treeDnD._isEnabled?.(tabs) &&
+      dragged?.matches(".tabbrowser-tab") && !dragged.pinned && !dragged.closing &&
+      dragged._dragData && isLocalMove(container, event, dragged);
   }
 
   function getShiftDraggedTab(event) {
@@ -42,15 +49,13 @@
       return null;
     }
     const dragged = transfer.mozGetDataAt(tabType, 0);
-    const sourceTree = dragged?.ownerDocument?.defaultView?.TreeTabsDnD;
-    return dragged?.classList.contains("tabbrowser-tab") && sourceTree?._isEnabled?.(dragged.container)
-      ? dragged
-      : null;
+    if (!isTreeAttachmentMove(tabs, event, dragged)) return null;
+    return treeDnD._isDropIntoPinnedArea?.(tabs, event) ? null : dragged;
   }
 
   function getAttachTarget(container, event, dragged, ...args) {
     const target = nativeAttachTarget.call(this, container, event, dragged, ...args);
-    if (!target || !isLocalMove(container, event, dragged)) return target;
+    if (!target || !isTreeAttachmentMove(container, event, dragged)) return target;
     if (!event.shiftKey) return null;
 
     const child = this._getLogicalTab(dragged);
@@ -62,7 +67,7 @@
 
   function placementBetween(service, previous, next, dragged, event, movingSet) {
     const local = event && isLocalMove(tabs, event, dragged);
-    if (local && event.shiftKey) return null;
+    if (event?.shiftKey && isTreeAttachmentMove(tabs, event, dragged)) return null;
     const placement = nativePlacementBetween.call(this, service, previous, next, dragged, event, movingSet);
     if (!local || !placement?.parent || placement.parent === service.getParent(this._getLogicalTab(dragged))) {
       return placement;
@@ -226,17 +231,20 @@
   }, { signal });
   window.addEventListener("dragend", event => {
     hide();
-    // Let Gecko clean up its drag visuals without detaching on a rejected Shift drop.
-    if (getShiftDraggedTab(event) && event.dataTransfer.dropEffect === "none") {
-      event.dataTransfer.dropEffect = "move";
+    const transfer = event.dataTransfer;
+    const dragged = transfer?.mozItemCount ? transfer.mozGetDataAt(tabType, 0) : null;
+    // Suppress detachment only for a local drop this handler actually rejected.
+    if (rejectedDrops.delete(dragged?._dragData) && transfer.dropEffect === "none") {
+      transfer.dropEffect = "move";
     }
   }, { capture: true, signal });
   window.addEventListener("drop", event => {
     hide();
+    if (!tabs.contains(event.target)) return;
     const dragged = getShiftDraggedTab(event);
-    if (!dragged || (tabs.contains(event.target) && isLocalMove(tabs, event, dragged) &&
-        treeDnD.getAttachTarget(tabs, event, dragged))) return;
+    if (!dragged || treeDnD.getAttachTarget(tabs, event, dragged)) return;
 
+    rejectedDrops.add(dragged._dragData);
     event.preventDefault();
     event.stopImmediatePropagation();
     event.dataTransfer.dropEffect = "move";
