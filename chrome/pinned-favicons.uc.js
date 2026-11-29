@@ -6,12 +6,16 @@
   );
   const browser = window.gBrowser;
   if (!browser || PrivateBrowsingUtils.isWindowPrivate(window)) return;
+  const tabs = browser.tabContainer;
+  const activeAttribute = "textfox-pinned-favicons-active";
+  if (tabs.hasAttribute(activeAttribute)) return;
 
   const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs");
   const { getMozRemoteImageURL } = ChromeUtils.importESModule(
     "moz-src:///toolkit/modules/FaviconUtils.sys.mjs"
   );
-  const tabs = browser.tabContainer;
+  const controller = new AbortController();
+  const { signal } = controller;
   const pending = new WeakMap();
   const size = 32;
 
@@ -41,7 +45,7 @@
       let data = remote?.startsWith("data:image/svg+xml;") ? remote : null;
       if (!data) {
         const icon = await PlacesUtils.favicons.getFaviconForPage(uri, displaySize);
-        if (pending.get(tab) !== request || !tab.isConnected) return;
+        if (signal.aborted || pending.get(tab) !== request || !tab.isConnected) return;
         const native = tab.querySelector(".tab-icon-image");
         if (!icon || icon.width < size || icon.width <= native?.naturalWidth) return;
         data = icon.dataURI.spec;
@@ -72,20 +76,27 @@
     },
   };
 
-  tabs.addEventListener("TabPinned", event => update(event.target));
+  tabs.setAttribute(activeAttribute, "");
+  tabs.addEventListener("TabPinned", event => update(event.target), { signal });
   tabs.addEventListener("TabUnpinned", event => {
     pending.delete(event.target);
     clear(event.target);
-  });
+  }, { signal });
   tabs.addEventListener("TabAttrModified", event => {
     if (event.target.pinned && event.detail.changed.includes("image")) update(event.target);
-  });
+  }, { signal });
   browser.addTabsProgressListener(progress);
   PlacesUtils.observers.addListener(["favicon-changed"], onFaviconChanged);
-  window.addEventListener("unload", () => {
+  function cleanup() {
+    if (signal.aborted) return;
+    controller.abort();
     browser.removeTabsProgressListener(progress);
     PlacesUtils.observers.removeListener(["favicon-changed"], onFaviconChanged);
-  }, { once: true });
+    tabs.removeAttribute(activeAttribute);
+    for (const tab of browser.tabs) clear(tab);
+  }
+  window.addUnloadListener?.(cleanup);
+  window.addEventListener("unload", cleanup, { once: true, signal });
   for (const tab of browser.tabs) {
     if (tab.pinned) update(tab);
   }

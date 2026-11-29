@@ -378,6 +378,57 @@ if (controller.sidebarMain.expanded) controller.handleToolbarButtonClick();
     print("PASS expanded pinned tiles and icons scale together and columns reflow")
 
 
+def check_sine_script_lifecycle(execute):
+    execute("""
+const tabs = gBrowser.tabContainer;
+window.textfoxLifecycle = {
+  callbacks: new Map(),
+  backward: gBrowser.moveTabBackward,
+  forward: gBrowser.moveTabForward,
+  attach: TreeTabsDnD.getAttachTarget,
+  pinnedListeners: 0,
+  addEventListener: tabs.addEventListener,
+};
+const state = window.textfoxLifecycle;
+window.addUnloadListener = callback => state.callbacks.set(state.script, callback);
+tabs.addEventListener = function (type, ...args) {
+  if (type === "TabPinned") state.pinnedListeners++;
+  return state.addEventListener.call(this, type, ...args);
+};
+""")
+    for script in ("tab-move-menu", "tab-drop-position", "pinned-favicons", "pinned-favicons"):
+        execute("window.textfoxLifecycle.script = arguments[0];", script)
+        execute((ROOT / f"chrome/{script}.uc.js").read_text(encoding="utf-8"))
+    state = execute("""
+const state = window.textfoxLifecycle;
+const tabs = gBrowser.tabContainer;
+tabs.addEventListener = state.addEventListener;
+delete window.addUnloadListener;
+const before = [state.callbacks.size, state.pinnedListeners];
+for (const callback of state.callbacks.values()) callback();
+return {
+  before,
+  shortcuts: gBrowser.moveTabBackward === state.backward && gBrowser.moveTabForward === state.forward,
+  tree: TreeTabsDnD.getAttachTarget === state.attach && !tabs.hasAttribute("textfox-tree-disclosure"),
+  menus: ["textfox-move-tab-back", "textfox-move-tab-forward", "textfox-attach-tab",
+    "textfox-tree-color-menu", "textfox-tab-drop-position"].every(id => !document.getElementById(id)),
+};
+""")
+    assert state == {"before": [3, 1], "shortcuts": True, "tree": True, "menus": True}, state
+    execute("window.addUnloadListener = callback => { window.textfoxLifecycle.reload = callback; };")
+    execute((ROOT / "chrome/tab-move-menu.uc.js").read_text(encoding="utf-8"))
+    assert execute("""
+const state = window.textfoxLifecycle;
+const reloaded = document.getElementById("textfox-move-tab-back") &&
+  gBrowser.moveTabBackward !== state.backward && gBrowser.moveTabForward !== state.forward;
+state.reload?.();
+delete window.textfoxLifecycle;
+delete window.addUnloadListener;
+return Boolean(reloaded && !document.getElementById("textfox-move-tab-back"));
+"""), "Sine could not reload Move Tab after unload"
+    print("PASS Sine unload restores handlers and removes UI, and reload registers once")
+
+
 def check_pinned_favicon_cache(execute):
     execute((ROOT / "chrome/pinned-favicons.uc.js").read_text(encoding="utf-8"))
     execute("""
@@ -1657,6 +1708,7 @@ def main():
         assert execute(tab_height) > 0, "Selected vertical tab is invisible"
         assert execute("return document.getElementById('TabsToolbar').getBoundingClientRect().height;") == 0
         check_tab_states(execute, "vertical")
+        check_sine_script_lifecycle(execute)
         check_density(execute, vertical=True)
         check_sine_urlbar_and_status(execute)
         check_colors(execute)

@@ -11,6 +11,8 @@
   }
 
   const tabs = browser.tabContainer;
+  const controller = new AbortController();
+  const { signal } = controller;
   tabs.setAttribute("textfox-tree-disclosure", "");
   const { ShortcutUtils } = ChromeUtils.importESModule("resource://gre/modules/ShortcutUtils.sys.mjs");
   const { SessionStore } = ChromeUtils.importESModule("resource:///modules/sessionstore/SessionStore.sys.mjs");
@@ -49,7 +51,7 @@
   }
 
   for (const type of ["mousedown", "click", "dblclick"]) {
-    tabs.addEventListener(type, handleCollapsedDisclosure, { capture: true });
+    tabs.addEventListener(type, handleCollapsedDisclosure, { capture: true, signal });
   }
 
   let paintedTreeRows = new Set();
@@ -128,13 +130,16 @@
       if (lines.length || color) nextPainted.add(tab);
     }
     for (const tab of paintedTreeRows) {
-      if (nextPainted.has(tab)) continue;
-      tab.style.removeProperty("--textfox-tree-lines");
-      tab.removeAttribute("textfox-tree-line");
-      tab.removeAttribute("textfox-tree-color");
-      tab.removeAttribute("textfox-tree-color-root");
+      if (!nextPainted.has(tab)) clearTreePaint(tab);
     }
     paintedTreeRows = nextPainted;
+  }
+
+  function clearTreePaint(tab) {
+    tab.style.removeProperty("--textfox-tree-lines");
+    tab.removeAttribute("textfox-tree-line");
+    tab.removeAttribute("textfox-tree-color");
+    tab.removeAttribute("textfox-tree-color-root");
   }
 
   function scheduleTreePaint() {
@@ -148,15 +153,9 @@
     attributeFilter: ["expanded", "orient", "data-tree-level", "data-tree-parent", "data-tree-hidden", "data-tree-has-children",
       "hidden", "collapsed", "closing"],
   });
-  tabs.addEventListener("SSTabRestoring", scheduleTreePaint);
-  tabs.addEventListener("SSTabRestored", scheduleTreePaint);
+  tabs.addEventListener("SSTabRestoring", scheduleTreePaint, { signal });
+  tabs.addEventListener("SSTabRestored", scheduleTreePaint, { signal });
   scheduleTreePaint();
-  window.addUnloadListener?.(() => {
-    treeObserver.disconnect();
-    tabs.removeEventListener("SSTabRestoring", scheduleTreePaint);
-    tabs.removeEventListener("SSTabRestored", scheduleTreePaint);
-    window.cancelAnimationFrame(treeFrame);
-  });
 
   function getMove(tab, direction) {
     if (!tab?.visible || tab.closing || tab.multiselected) return null;
@@ -227,12 +226,10 @@
     // The browser already dispatches Ctrl+Shift+Page Up/Down to these methods.
     const method = backward ? "moveTabBackward" : "moveTabForward";
     const nativeMove = browser[method];
+    let moveSelected;
     if (typeof nativeMove === "function") {
-      const moveSelected = () => getMove(browser.selectedTab, direction)?.();
+      moveSelected = () => getMove(browser.selectedTab, direction)?.();
       browser[method] = moveSelected;
-      window.addUnloadListener?.(() => {
-        if (browser[method] === moveSelected) browser[method] = nativeMove;
-      });
 
       const key = document.createXULElement("key");
       key.setAttribute("modifiers", "control,shift");
@@ -241,7 +238,7 @@
     }
 
     firstNativeMove.before(item);
-    return { item, index, direction };
+    return { item, index, direction, method, nativeMove, moveSelected };
   });
 
   const attachMenu = document.createXULElement("menu");
@@ -338,5 +335,22 @@
     attachMenu.hidden = attachMenu.disabled;
     colorMenu.hidden = !available || !getContextTreeRoot();
     firstSeparator.hidden = lastSeparator.hidden = attachMenu.hidden && colorMenu.hidden;
-  });
+  }, { signal });
+
+  // Sine keeps only one unload callback per script and window.
+  function cleanup() {
+    controller.abort();
+    treeObserver.disconnect();
+    window.cancelAnimationFrame(treeFrame);
+    tabs.removeAttribute("textfox-tree-disclosure");
+    for (const tab of paintedTreeRows) clearTreePaint(tab);
+    paintedTreeRows.clear();
+    for (const { item, method, nativeMove, moveSelected } of items) {
+      if (moveSelected && browser[method] === moveSelected) browser[method] = nativeMove;
+      item.remove();
+    }
+    for (const entry of section) entry.remove();
+  }
+  window.addUnloadListener?.(cleanup);
+  window.addEventListener("unload", cleanup, { once: true, signal });
 })();
