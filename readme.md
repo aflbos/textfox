@@ -71,7 +71,10 @@ _a firefox theme for the tui enthusiast_
 >   e é desativada em janelas privativas.
 > - No painel do Sine, abra as preferências do mod **textfox (Waterfox)** para
 >   ajustar a densidade, o tamanho da fonte, a espessura e os cantos das
->   molduras. Também é possível ocultar os títulos e os atalhos da barra lateral
+>   molduras. Na densidade compacta, janelas com até 540 px CSS de altura
+>   ocultam os títulos das áreas e reduzem o espaço vertical das molduras
+>   da navegação, da página e da barra de status.
+>   Também é possível ocultar os títulos e os atalhos da barra lateral
 >   e desativar as animações do Textfox. Os menus de contexto mantêm os cantos
 >   retos. As ações da barra de endereços ficam em um controle separado dos
 >   indicadores de proteção e contêiner. A barra de status pode ser exibida sem

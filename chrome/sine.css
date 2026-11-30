@@ -18,6 +18,26 @@
   }
 }
 
+/* Short windows need less space around the frames. An explicit Sine density
+   takes precedence over the browser's compact setting. */
+@media (max-height: 540px) and
+  (-moz-pref("textfox.sine.density", "compact") or
+    (-moz-pref("browser.uidensity", 1) and
+      (not (-moz-pref("textfox.sine.density", "standard") or
+        -moz-pref("textfox.sine.density", "comfortable"))))) {
+  :root {
+    --tf-display-titles: none;
+    --textfox-short-frame-inset: 2px;
+    --tf-navbar-margin:
+      var(--textfox-short-frame-inset)
+      var(--textfox-frame-gap)
+      calc(var(--textfox-short-frame-inset) + var(--textfox-navbar-gap-adjustment, 0px));
+    --tf-navbar-padding: var(--textfox-short-frame-inset) calc(4px * var(--tf-density));
+    --tf-statusbar-margin: var(--textfox-short-frame-inset) calc(8px * var(--tf-density));
+    --tf-statusbar-padding: var(--textfox-short-frame-inset) calc(4px * var(--tf-density));
+  }
+}
+
 @media -moz-pref("textfox.sine.border", "thin") {
   :root {
     --tf-border-width: 1px;

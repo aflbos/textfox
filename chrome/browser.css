@@ -33,10 +33,10 @@ browser {
 
 #tabbrowser-tabbox,
 .split-view-panel {
-  margin: var(--textfox-frame-gap) !important;
+  margin: var(--textfox-short-frame-inset, var(--textfox-frame-gap)) var(--textfox-frame-gap) !important;
   border: var(--border-width) solid var(--tf-border);
   border-radius: var(--tf-rounding);
-  padding: calc(8px * var(--tf-density)) !important;
+  padding: var(--textfox-short-frame-inset, calc(8px * var(--tf-density))) calc(8px * var(--tf-density)) !important;
   transition: border-color var(--tf-border-transition);
   &:hover {
     border-color: var(--tf-accent) !important;
@@ -86,7 +86,7 @@ browser {
 .split-view-panel {
   --splitborder: var(--tf-border);
   border-color: var(--splitborder);
-  margin: max(4px, var(--textfox-title-clearance)) 0 0 !important;
+  margin: var(--textfox-short-frame-inset, max(4px, var(--textfox-title-clearance))) 0 0 !important;
   transition: border-color var(--tf-border-transition), outline-color var(--tf-border-transition);
   overflow: visible !important;
   outline: none;
@@ -116,6 +116,6 @@ browser {
     transition: border-color var(--tf-border-transition);
     position: absolute;
     margin-right: calc(-8px * var(--tf-density));
-    margin-bottom: calc(-8px * var(--tf-density));
+    margin-bottom: calc(-1 * var(--textfox-short-frame-inset, 8px * var(--tf-density)));
   }
 }
