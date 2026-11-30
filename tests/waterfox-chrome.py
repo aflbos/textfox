@@ -754,6 +754,72 @@ Services.prefs.setBoolPref("textfox.sine.hideSidebarTools", false);
     print("PASS Sine appearance preferences override and restore theme defaults")
 
 
+def check_short_compact_window(execute, *, vertical=False):
+    read = """
+const frame = id => document.getElementById(id);
+const titles = ["nav-bar", "tabbrowser-tabbox", arguments[0] ? "vertical-tabs" : "TabsToolbar"];
+if (arguments[0]) titles.push("status-bar");
+return {
+  height: innerHeight,
+  density: getComputedStyle(document.documentElement).getPropertyValue("--tf-density").trim(),
+  titles: titles.map(id => getComputedStyle(frame(id), "::before").display),
+  pageHeight: gBrowser.selectedBrowser.getBoundingClientRect().height,
+  fontSize: getComputedStyle(frame("urlbar-input")).fontSize,
+  addressHeight: frame("urlbar-input").getBoundingClientRect().height,
+  menuHeight: frame("PanelUI-menu-button").getBoundingClientRect().height,
+  tabHeight: gBrowser.selectedTab.getBoundingClientRect().height,
+  expanded: gBrowser.tabContainer.hasAttribute("expanded"),
+};
+"""
+    original = execute("""
+return [outerWidth, outerHeight, Services.prefs.getIntPref("browser.uidensity"),
+        Services.prefs.getStringPref("textfox.sine.density", "")];
+""")
+
+    def resize(height):
+        execute("window.resizeTo(920, arguments[0]);", height)
+        return wait_for(lambda: execute(read, vertical), lambda state: state["height"] == height,
+                        f"browser window at {height} CSS px")
+
+    def set_density(native, sine):
+        execute("""
+Services.prefs.setIntPref("browser.uidensity", arguments[0]);
+Services.prefs.setStringPref("textfox.sine.density", arguments[1]);
+""", native, sine)
+
+    try:
+        set_density(0, "compact")
+        tall = resize(541)
+        assert all(title != "none" for title in tall["titles"]), tall
+        short = resize(540)
+        assert all(title == "none" for title in short["titles"]), short
+        assert short["pageHeight"] >= tall["pageHeight"] + 18, (tall, short)
+        for key in ("fontSize", "addressHeight", "menuHeight", "tabHeight", "expanded"):
+            assert short[key] == tall[key], (key, tall, short)
+        restored = resize(541)
+        assert restored == tall, (tall, restored)
+
+        resize(540)
+        for native, sine, density, hidden in (
+            (1, "browser", "0.75", True),
+            (1, "standard", "1", False),
+            (1, "comfortable", "1.25", False),
+            (0, "browser", "1", False),
+        ):
+            set_density(native, sine)
+            state = wait_for(lambda: execute(read, vertical), lambda state: state["density"] == density,
+                             f"{sine} density in a short window")
+            assert all((title == "none") == hidden for title in state["titles"]), state
+    finally:
+        execute("""
+window.resizeTo(arguments[0], arguments[1]);
+Services.prefs.setIntPref("browser.uidensity", arguments[2]);
+if (arguments[3]) Services.prefs.setStringPref("textfox.sine.density", arguments[3]);
+else Services.prefs.clearUserPref("textfox.sine.density");
+""", *original)
+    print(f"PASS short compact windows reclaim page height ({'vertical' if vertical else 'horizontal'})")
+
+
 def check_sine_urlbar_and_status(execute):
     styles = """
 const style = (id) => getComputedStyle(document.getElementById(id));
@@ -1775,6 +1841,7 @@ def main():
         check_native_density(execute)
         check_sine_preferences(execute)
         check_sine_area_titles(execute)
+        check_short_compact_window(execute)
         check_compact_frame_titles(execute)
         check_tab_drop_position(execute, "horizontal")
         check_tab_move_menu(execute, "horizontal")
@@ -1790,6 +1857,7 @@ def main():
         check_sine_script_lifecycle(execute)
         check_density(execute, vertical=True)
         check_sine_urlbar_and_status(execute)
+        check_short_compact_window(execute, vertical=True)
         check_colors(execute)
         check_sidebar(execute)
         check_collapsed_tab_frames(execute)
