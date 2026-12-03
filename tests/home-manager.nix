@@ -29,6 +29,7 @@ let
         textfox = {
           enable = true;
           config.density = "comfortable";
+          config.tabs.vertical.enable = false;
           config.colors.menu = {
             background = "Canvas";
             text = "CanvasText";
@@ -42,6 +43,9 @@ let
     ];
   };
 in
+assert builtins.any (
+  warning: pkgs.lib.hasInfix "textfox.config.tabs.vertical.enable" warning
+) home.config.warnings;
 pkgs.runCommand "textfox-home-manager-profiles" { } ''
   cd "${home.config.home-files}/.test-firefox"
   test ! -e work/chrome

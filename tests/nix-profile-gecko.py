@@ -92,7 +92,7 @@ def check_profile(work, profile, execute):
 
 
 def main():
-    with gecko_profile(browser_argument(__doc__)) as (work, profile, execute):
+    with gecko_profile(browser_argument(__doc__).browser) as (work, profile, execute):
         check_profile(work, profile, execute)
 
 

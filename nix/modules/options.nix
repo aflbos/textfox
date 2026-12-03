@@ -44,9 +44,11 @@ in
       displayWindowControls = mkEnableOption "window controls.";
       displayNavButtons = mkEnableOption "back and forward navigation buttons in the Firefox UI.";
       displayUrlbarIcons = mkEnableOption "page actions inside the address bar.";
-      displayUrlbarIndicators = mkEnableOption "tracking protection and container indicators in the address bar." // {
-        default = true;
-      };
+      displayUrlbarIndicators =
+        mkEnableOption "tracking protection and container indicators in the address bar."
+        // {
+          default = true;
+        };
       displaySidebarTools = mkEnableOption "sidebar tools section." // {
         default = true;
       };
@@ -142,8 +144,11 @@ in
           default = null;
           description = "Show the horizontal tab bar. By default, follow the browser's tab orientation.";
         };
-        vertical.enable = mkEnableOption "display of vertical tabs." // {
-          default = true;
+        vertical.enable = mkOption {
+          type = lib.types.nullOr bool;
+          default = null;
+          visible = false;
+          description = "Deprecated compatibility option. Textfox follows the browser's tab orientation.";
         };
       };
 
@@ -233,7 +238,9 @@ in
           --tf-border-width: ${cfg.border.width};
           --tf-rounding: ${cfg.border.radius};
           --tf-text-transform: ${cfg.textTransform};
-          ${lib.optionalString (cfg.tabs.horizontal.enable != null) "--tf-display-horizontal-tabs: ${if cfg.tabs.horizontal.enable then "block" else "none"};"}
+          ${lib.optionalString (cfg.tabs.horizontal.enable != null)
+            "--tf-display-horizontal-tabs: ${if cfg.tabs.horizontal.enable then "block" else "none"};"
+          }
           --tf-display-window-controls: ${if cfg.displayWindowControls then "flex" else "none"};
           --tf-display-nav-buttons: ${if cfg.displayNavButtons then "flex" else "none"};
           --tf-display-urlbar-icons: ${if cfg.displayUrlbarIcons then "initial" else "none"};
@@ -252,4 +259,9 @@ in
       '';
     };
   };
+
+  config.warnings = lib.optional (cfg.tabs.vertical.enable != null) ''
+    textfox.config.tabs.vertical.enable is deprecated and has no effect.
+    Remove it and control tab orientation with the Firefox sidebar settings.
+  '';
 }

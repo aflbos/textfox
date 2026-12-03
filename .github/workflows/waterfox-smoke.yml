@@ -1,0 +1,34 @@
+name: Test Waterfox Chrome
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  waterfox-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      WATERFOX_VERSION: '6.7.9'
+      WATERFOX_SHA256: b528cca5e96a2d9676b021277c1cb632f9e10dbfa27e845866278754e0c8c5b6
+    steps:
+      - uses: actions/checkout@v6
+      - name: Download Waterfox
+        run: |
+          archive="$RUNNER_TEMP/waterfox.tar.bz2"
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://cdn.waterfox.com/waterfox/releases/$WATERFOX_VERSION/Linux_x86_64/waterfox-$WATERFOX_VERSION.tar.bz2" \
+            --output "$archive"
+          printf '%s  %s\n' "$WATERFOX_SHA256" "$archive" | sha256sum --check
+          tar -xjf "$archive" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/waterfox/waterfox" --version
+      - name: Check the theme and script lifecycle
+        run: python3 -u tests/waterfox-chrome.py --smoke "$RUNNER_TEMP/waterfox/waterfox"
+      - name: Check profile installation in Gecko
+        run: python3 -u tests/nix-profile-gecko.py "$RUNNER_TEMP/waterfox/waterfox"

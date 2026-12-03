@@ -9,6 +9,20 @@
 
 _a firefox theme for the tui enthusiast_
 
+![Textfox on Waterfox with an expanded tree tab sidebar, toolbar and status bar](misc/waterfox-tree-tabs.png)
+
+| Feature | What it needs |
+| --- | --- |
+| Terminal-style frames, density, native horizontal and vertical tabs | Textfox CSS in Firefox or Waterfox |
+| Styled status bar and tree tabs | Textfox CSS and the corresponding Waterfox features enabled |
+| Textfox appearance controls in the Sine panel | The local Sine mod |
+| Tree-aware tab movement, drop markers, tree colors, and sharper pinned favicons | The local Sine mod with JavaScript enabled |
+
+Use the [Waterfox Sine instructions](#waterfox-sine-mod) for the full fork
+experience or [Installation](#installation) for CSS-only and Nix options.
+
+## Waterfox Sine mod
+
 > [!NOTE]
 > **Edição Waterfox** (branch `main` deste fork). Fork pessoal do textfox ajustado para o
 > Waterfox e carregado como mod local do [Sine](https://github.com/CosmoCreeper/Sine).
@@ -49,6 +63,12 @@ _a firefox theme for the tui enthusiast_
 >   O script valida o registro do Sine antes de trocar os arquivos. Ele instala
 >   o mod em `chrome\sine-mods\textfox-waterfox`, desliga as atualizações
 >   automáticas para essa cópia e desabilita o textfox original, se estiver ativo.
+>   Nas atualizações, o script mantém o `chrome\config.css` editado e
+>   substitui as cópias que ainda correspondem ao padrão registrado. Na
+>   primeira atualização de uma instalação antiga, o script conserva o
+>   arquivo existente. Para voltar ao padrão e receber suas próximas
+>   atualizações, copie `textfox-waterfox\.textfox-default-config.css` para
+>   `textfox-waterfox\chrome\config.css` com o Waterfox fechado.
 >   Ao reordenar abas na mesma janela, o Textfox mostra uma linha no destino.
 >   Nas abas em árvore, arraste normalmente para reordenar. Para soltar como
 >   filha, segure Shift sobre o centro da aba de destino até aparecer um contorno.
@@ -118,11 +138,11 @@ _a firefox theme for the tui enthusiast_
 >   na `main`. O remoto `upstream` aponta para
 >   [adriankarlen/textfox](https://github.com/adriankarlen/textfox); `origin` é este fork.
 
-## Preview
+## Upstream Firefox previews
 
-![image](https://github.com/adriankarlen/textfox/blob/main/misc/vertical-tabs.png)
+![Original Textfox with vertical tabs](misc/vertical-tabs.png)
 
-![image](https://github.com/adriankarlen/textfox/blob/main/misc/horizontal-tabs.png)
+![Original Textfox with horizontal tabs](misc/horizontal-tabs.png)
 
 > [!NOTE]
 > The color scheme used in the pictures is [Rosé Pine Moon](https://github.com/rose-pine/firefox).
@@ -191,6 +211,11 @@ Manager profile keys in `textfox.profiles`. For example, if
 list. Textfox installs in `abc.work/chrome`. The profile's `userChrome`
 and `userContent` styles load after the theme and can be inline CSS or Nix
 file paths.
+
+Remove `textfox.config.tabs.vertical.enable` from existing configurations.
+Textfox follows the browser's tab orientation. Home Manager users can set
+`programs.firefox.profiles.<name>.settings."sidebar.verticalTabs"` to manage
+the orientation declaratively.
 
 The NixOS wrapper installs two generated entry files in the Firefox profile.
 It updates its own unedited files and keeps other files in `chrome/`. If it
@@ -339,7 +364,6 @@ All configuration options are optional and can be set as this example shows (rea
         };
         tabs = {
           horizontal.enable = true;
-          vertical.enable = true;
         };
         navbar = {
           margin = "8px 8px 2px";
@@ -597,7 +621,9 @@ sh tools/firefox-chrome/firefox-live.sh --vanilla nav-bar
 
 This test uses Python 3.10 or later to load the theme in a temporary offline
 Waterfox profile. It checks toolbar colors with test themes, sidebar expansion,
-tree tabs, reduced motion and the status bar in fullscreen.
+tree tabs, reduced motion and the status bar in fullscreen. Pass `--smoke`
+to run the CI subset for tab visibility, compact layouts, toolbar colors, and
+the Sine scripts' load and unload behavior.
 
 ```powershell
 python tests/waterfox-chrome.py "C:\Program Files\Waterfox\waterfox.exe"

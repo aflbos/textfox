@@ -104,6 +104,36 @@ $cases = [ordered]@{
     Assert-True ($bak.Count -eq 2 -and $package.Count -eq 1) "A atualização não arquivou a cópia anterior."
     Assert-True ([IO.File]::ReadAllText((Join-Path $package[0].FullName "previous/chrome/userChrome.css")) -ceq $previousContent) "O backup perdeu a cópia anterior."
   }
+  "Atualizações substituem o padrão e preservam config.css editado" = {
+    $profile = New-Profile "config-upgrade" $original
+    $script = New-InstallerCopy "config-upgrade-source"
+    $source = Join-Path (Split-Path -Parent (Split-Path -Parent $script)) "chrome/config.css"
+    $config = Join-Path $profile.Mod "chrome/config.css"
+    $baseline = Join-Path $profile.Mod ".textfox-default-config.css"
+
+    [IO.File]::WriteAllText($source, "/* padrão v1 */")
+    & $script -ProfilePath $profile.Path
+    [IO.File]::WriteAllText($source, "/* padrão v2 */")
+    & $script -ProfilePath $profile.Path
+    Assert-True ([IO.File]::ReadAllText($config) -ceq "/* padrão v2 */") "O padrão novo não foi instalado."
+
+    $custom = "/* configuração pessoal */"
+    [IO.File]::WriteAllText($config, $custom)
+    [IO.File]::WriteAllText($source, "/* padrão v3 */")
+    & $script -ProfilePath $profile.Path
+    Assert-True ([IO.File]::ReadAllText($config) -ceq $custom) "A atualização substituiu a configuração pessoal."
+    Assert-True ([IO.File]::ReadAllText($baseline) -ceq "/* padrão v3 */") "O padrão registrado ficou desatualizado."
+
+    Remove-Item -LiteralPath $baseline -Force
+    [IO.File]::WriteAllText($source, "/* padrão v4 */")
+    & $script -ProfilePath $profile.Path
+    Assert-True ([IO.File]::ReadAllText($config) -ceq $custom) "A atualização legada substituiu a configuração pessoal."
+
+    Copy-Item -LiteralPath $baseline -Destination $config -Force
+    [IO.File]::WriteAllText($source, "/* padrão v5 */")
+    & $script -ProfilePath $profile.Path
+    Assert-True ([IO.File]::ReadAllText($config) -ceq "/* padrão v5 */") "O padrão restaurado não voltou a receber atualizações."
+  }
   "Falha ao publicar com a instalação anterior presente" = {
     $profile = New-Profile "locked" $original
     & $installer -ProfilePath $profile.Path

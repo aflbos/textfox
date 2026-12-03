@@ -220,6 +220,25 @@ try {
   if (-not $Uninstall) {
     [IO.Directory]::CreateDirectory($staged) | Out-Null
     Copy-Item -LiteralPath (Join-Path $repo "chrome") -Destination (Join-Path $staged "chrome") -Recurse
+    $stagedConfig = Join-Path $staged "chrome/config.css"
+    $configBaseline = ".textfox-default-config.css"
+    Copy-Item -LiteralPath $stagedConfig -Destination (Join-Path $staged $configBaseline)
+    if ($hasPackage) {
+      $installedChrome = Join-Path $dest "chrome"
+      $installedConfig = Join-Path $installedChrome "config.css"
+      $installedBaseline = Join-Path $dest $configBaseline
+      Assert-RegularPath $installedChrome -Directory
+      Assert-RegularPath $installedConfig
+      Assert-RegularPath $installedBaseline
+      # Without a recorded default, keep the legacy copy as a user override.
+      if ([IO.File]::Exists($installedConfig) -and (
+          -not [IO.File]::Exists($installedBaseline) -or
+          (Get-FileHash -LiteralPath $installedConfig).Hash -ne
+            (Get-FileHash -LiteralPath $installedBaseline).Hash
+        )) {
+        Copy-Item -LiteralPath $installedConfig -Destination $stagedConfig -Force
+      }
+    }
     foreach ($name in "theme.json", $theme.preferences, "user.js", "LICENSE") {
       Copy-Item -LiteralPath (Join-Path $repo $name) -Destination $staged
     }

@@ -4,6 +4,7 @@ import argparse
 from contextlib import contextmanager
 import itertools
 import json
+import os
 from pathlib import Path
 import shutil
 import socket
@@ -12,13 +13,16 @@ import tempfile
 import time
 
 
-def browser_argument(description):
+def browser_argument(description, *, smoke_option=False):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("browser", type=Path, help="Path to the Firefox or Waterfox executable")
-    browser = parser.parse_args().browser.resolve()
-    if not browser.is_file():
+    if smoke_option:
+        parser.add_argument("--smoke", action="store_true", help="Run the browser checks used in CI")
+    args = parser.parse_args()
+    args.browser = args.browser.resolve()
+    if not args.browser.is_file():
         parser.error("The browser path must point to an executable file.")
-    return browser
+    return args
 
 
 def connect(port, process, log):
@@ -82,6 +86,7 @@ def gecko_profile(browser, *, preferences=None, theme_dir=None):
             process = subprocess.Popen(
                 [str(browser), "-headless", "-no-remote", "-offline", "-marionette",
                  "-remote-allow-system-access", "-profile", str(profile), "about:blank"],
+                env={**os.environ, "MOZ_REMOTE_ALLOW_SYSTEM_ACCESS": "1"},
                 stdout=output, stderr=output,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )

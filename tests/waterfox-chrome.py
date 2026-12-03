@@ -8,6 +8,7 @@ from gecko_session import browser_argument, gecko_profile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+THREE_COLUMN_SIDEBAR_WIDTH = "280px"
 PREFERENCES = {
     "browser.statusbar.enabled": True,
     "browser.tabs.verticalTabs.tree.enabled": True,
@@ -35,14 +36,17 @@ const color = (value) => {
   sample.style.setProperty("color", value, "important");
   return getComputedStyle(sample).color;
 };
+const navbar = document.getElementById("nav-bar");
 const colors = {
-  border: getComputedStyle(document.querySelector("#nav-bar")).borderTopColor,
+  border: getComputedStyle(navbar).borderTopColor,
   accent: color("var(--tf-accent)"),
-  fallbackBorder: color(
-    "color-mix(in srgb, var(--tf-bg) 70%, var(--toolbarbutton-icon-fill, currentColor) 30%)"
-  ),
   iconColor: color("var(--toolbarbutton-icon-fill)"),
 };
+// Resolve currentColor in the same context as the toolbar's border.
+navbar.append(sample);
+colors.fallbackBorder = color(
+  "color-mix(in srgb, var(--tf-bg) 70%, var(--toolbarbutton-icon-fill, currentColor) 30%)"
+);
 sample.remove();
 return colors;
 """
@@ -243,7 +247,7 @@ const { WaterfoxBrowserStyle } = ChromeUtils.importESModule("resource:///modules
 WaterfoxBrowserStyle.setStyle(arguments[0]);
 """, style)
         for density in (0.75, 1, 1.25):
-            top, side, title_top, title_center, sidebar_top, border_center = execute("""
+            top, side, splitter_space, title_top, title_center, sidebar_top, border_center = execute("""
 document.documentElement.style.setProperty("--tf-density", arguments[0]);
 const rect = id => document.getElementById(id).getBoundingClientRect();
 const navbar = rect("nav-bar");
@@ -256,16 +260,24 @@ const anchor = tabFrame.offsetParent;
 const titleTop = anchor.getBoundingClientRect().top + anchor.clientTop
   + parseFloat(title.top) + parseFloat(title.marginTop);
 const sidebarTop = rect("sidebar-container").top;
+const splitter = document.getElementById("sidebar-launcher-splitter");
+const splitterStyle = getComputedStyle(splitter);
+const splitterSpace = Math.max(0, splitter.getBoundingClientRect().width
+  + parseFloat(splitterStyle.marginInlineStart) + parseFloat(splitterStyle.marginInlineEnd));
 return [
   main.top - navbar.bottom,
   Math.max(main.left - tabs.right, tabs.left - main.right),
+  splitterSpace,
   titleTop,
   titleTop + parseFloat(title.height) / 2,
   sidebarTop,
   tabs.top + border / 2,
 ];
 """, density)
-            assert side > 0 and abs(top - side) < 0.1, (style, density, top, side)
+            # The native resize handle adds inline space when it does not overlap the sidebar.
+            assert side > splitter_space and abs(top + splitter_space - side) < 0.1, (
+                style, density, top, side, splitter_space
+            )
             assert sidebar_top - 0.1 <= title_top, (style, density, sidebar_top, title_top)
             assert abs(title_center - border_center) < 0.1, (style, density, title_center, border_center)
     execute("document.documentElement.style.removeProperty('--tf-density');")
@@ -274,6 +286,7 @@ return [
 
 def check_expanded_pinned_grid(execute):
     execute("""
+document.getElementById("vertical-tabs").style.inlineSize = arguments[0];
 const controller = window.SidebarController;
 if (!controller.sidebarMain.expanded) controller.handleToolbarButtonClick();
 for (let i = 0; i < 6; i++) {
@@ -281,7 +294,7 @@ for (let i = 0; i < 6; i++) {
   tab.setAttribute("textfox-test-pin", "");
   gBrowser.pinTab(tab);
 }
-""")
+""", THREE_COLUMN_SIDEBAR_WIDTH)
     read = """
 const tabs = gBrowser.tabContainer;
 const pins = [...tabs.querySelectorAll("[textfox-test-pin]")];
@@ -357,12 +370,12 @@ return (async () => {
             ), (density, pins)
         assert tile_widths[0] < tile_widths[1] < tile_widths[2], tile_widths
         execute('Services.prefs.setIntPref("browser.uidensity", 0);')
-        execute('document.getElementById("vertical-tabs").style.maxInlineSize = "142px";')
+        execute('document.getElementById("vertical-tabs").style.inlineSize = "142px";')
         rows = [pin["row"] for pin in execute(read)]
         assert rows[0] == rows[1] < rows[2] == rows[3] < rows[4] == rows[5], rows
     finally:
         execute("""
-document.getElementById("vertical-tabs").style.removeProperty("max-inline-size");
+document.getElementById("vertical-tabs").style.removeProperty("inline-size");
 Services.prefs.setIntPref("browser.uidensity", 0);
 for (const tab of gBrowser.tabContainer.querySelectorAll("[textfox-test-pin]")) {
   gBrowser.removeTab(tab, { animate: false });
@@ -548,6 +561,12 @@ gBrowser.removeTab(pinned, { animate: false });
 
 
 def check_compact_frame_titles(execute, *, vertical=False):
+    properties = ("--tf-density", "--tf-font-size", "--tf-border-width")
+    original = execute("""
+const style = document.documentElement.style;
+return [arguments[0].map(name => style.getPropertyValue(name)),
+  !document.getElementById("PersonalToolbar").collapsed];
+""", properties)
     execute("""
 document.documentElement.style.setProperty("--tf-density", "0.75");
 setToolbarVisibility(document.getElementById("PersonalToolbar"), true);
@@ -611,6 +630,16 @@ return [
             "active split frame",
         )
         assert split[0] == '"active split"' and split[1] > split[2] and abs(split[3]) <= 1, split
+        execute("""
+gBrowser.removeTab(gBrowser.selectedTab, { animate: false });
+window.SidebarController.hide();
+document.querySelector("findbar")?.close();
+""")
+    execute("""
+const style = document.documentElement.style;
+arguments[0].forEach((name, index) => style.setProperty(name, arguments[1][index]));
+setToolbarVisibility(document.getElementById("PersonalToolbar"), arguments[2]);
+""", properties, *original)
     print(f"PASS compact frame titles are centered on the borders ({'vertical' if vertical else 'horizontal'})")
 
 
@@ -778,8 +807,17 @@ return [outerWidth, outerHeight, Services.prefs.getIntPref("browser.uidensity"),
 
     def resize(height):
         execute("window.resizeTo(920, arguments[0]);", height)
-        return wait_for(lambda: execute(read, vertical), lambda state: state["height"] == height,
-                        f"browser window at {height} CSS px")
+        previous = None
+        stable_samples = 0
+
+        def settled(state):
+            nonlocal previous, stable_samples
+            stable_samples = stable_samples + 1 if state == previous else 1
+            previous = state
+            return state["height"] == height and stable_samples >= 3
+
+        return wait_for(lambda: execute(read, vertical), settled,
+                        f"settled browser layout at {height} CSS px")
 
     def set_density(native, sine):
         execute("""
@@ -1741,6 +1779,7 @@ delete window.textfoxTestTree;
 
 def check_pinned_row_drop(execute):
     execute("""
+document.getElementById("vertical-tabs").style.inlineSize = arguments[0];
 const controller = window.SidebarController;
 if (!controller.sidebarMain.expanded) controller.handleToolbarButtonClick();
 const pins = [];
@@ -1750,7 +1789,7 @@ for (let i = 0; i < 6; i++) {
   pins.push(tab);
 }
 window.textfoxTestPins = { pins };
-""")
+""", THREE_COLUMN_SIDEBAR_WIDTH)
     try:
         wait_for(
             lambda: execute("""
@@ -1817,6 +1856,7 @@ return window.textfoxTestPins.pins[0]._tPos === 3
     finally:
         execute("""
 gBrowser.tabContainer.tabDragAndDrop.finishAnimateTabMove();
+document.getElementById("vertical-tabs").style.removeProperty("inline-size");
 for (const tab of window.textfoxTestPins.pins) gBrowser.removeTab(tab, { animate: false });
 delete window.textfoxTestPins;
 const controller = window.SidebarController;
@@ -1826,7 +1866,8 @@ if (controller.sidebarMain.expanded) controller.handleToolbarButtonClick();
 
 
 def main():
-    browser = browser_argument(__doc__)
+    args = browser_argument(__doc__, smoke_option=True)
+    browser = args.browser
     tab_height = "return gBrowser.selectedTab.getBoundingClientRect().height;"
     with gecko_profile(browser, theme_dir=ROOT) as (_, _, execute):
         assert not execute("return Services.prefs.getBoolPref('sidebar.verticalTabs', false);")
@@ -1837,15 +1878,17 @@ def main():
         assert execute(tab_height) == 0, "Explicit horizontal tab override was ignored"
         print("PASS fresh profile shows horizontal tabs and respects explicit hiding")
         execute("document.documentElement.style.removeProperty('--tf-display-horizontal-tabs');")
-        check_waterfox_appearance(execute, "horizontal")
-        check_native_density(execute)
-        check_sine_preferences(execute)
-        check_sine_area_titles(execute)
+        if not args.smoke:
+            check_waterfox_appearance(execute, "horizontal")
+            check_native_density(execute)
+            check_sine_preferences(execute)
+            check_sine_area_titles(execute)
         check_short_compact_window(execute)
-        check_compact_frame_titles(execute)
-        check_tab_drop_position(execute, "horizontal")
-        check_tab_move_menu(execute, "horizontal")
-        check_native_moves_across_groups(execute)
+        if not args.smoke:
+            check_compact_frame_titles(execute)
+            check_tab_drop_position(execute, "horizontal")
+            check_tab_move_menu(execute, "horizontal")
+            check_native_moves_across_groups(execute)
     with gecko_profile(browser, preferences=PREFERENCES, theme_dir=ROOT) as (_, _, execute):
         info = execute("return [Services.appinfo.name, Services.appinfo.version];")
         if info[0].lower() != "waterfox":
@@ -1859,6 +1902,8 @@ def main():
         check_sine_urlbar_and_status(execute)
         check_short_compact_window(execute, vertical=True)
         check_colors(execute)
+        if args.smoke:
+            return
         check_sidebar(execute)
         check_collapsed_tab_frames(execute)
         check_collapsed_tree_cues(execute)
