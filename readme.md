@@ -23,6 +23,26 @@ experience or [Installation](#installation) for CSS-only and Nix options.
 
 ## Waterfox Sine mod
 
+### Instalação pelo painel do Sine
+
+1. No Waterfox com o Sine instalado, abra **Configurações → Sine**.
+2. No campo de instalação por repositório, digite `aflbos/textfox` e clique em
+   **Install**.
+3. Confira se **textfox (Waterfox)** aparece como ativo e reinicie o Waterfox.
+
+Se você instalou **textfox (Waterfox)** antes pelo script, guarde suas alterações
+em `chrome/config.css` dentro da pasta do mod e remova a cópia local pelo Sine
+antes de instalar pelo painel. As duas instalações usam o mesmo identificador.
+Você pode reaplicar suas alterações depois da instalação. Guarde a cópia do
+arquivo, pois as atualizações pelo Sine substituem os arquivos do mod.
+Se houver uma outra entrada **textfox** ativa, desative-a para evitar estilos
+sobrepostos. O Sine baixa a branch `main` do GitHub ao instalar.
+
+Para usar os recursos de JavaScript deste mod, habilite `sine.allow-unsafe-js`
+em `about:config` e reinicie o Waterfox.
+
+### Instalação local e configuração
+
 > [!NOTE]
 > **Edição Waterfox** (branch `main` deste fork). Fork pessoal do textfox ajustado para o
 > Waterfox e carregado como mod local do [Sine](https://github.com/CosmoCreeper/Sine).
