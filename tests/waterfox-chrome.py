@@ -1344,6 +1344,60 @@ try {
     print("PASS native tab movement enters, leaves, and skips groups with Textfox loaded")
 
 
+def check_native_group_drag(execute, orientation):
+    for forward in (True, False):
+        execute("""
+const forward = arguments[0];
+const [start, first, second, end] = Array.from({ length: 4 }, () =>
+  gBrowser.addTrustedTab("about:blank", { skipAnimation: true })
+);
+const group = gBrowser.addTabGroup([first, second], { insertBefore: first });
+const source = forward ? start : end;
+const transfer = new DataTransfer();
+const boxes = new Map([source, first, second].map(tab => [tab, tab.getBoundingClientRect()]));
+const eventAt = (type, tab, fraction) => {
+  const rect = boxes.get(tab);
+  const vertical = gBrowser.tabContainer.verticalMode;
+  const x = Math.round(rect.left + rect.width * (vertical ? 0.5 : fraction));
+  const y = Math.round(rect.top + rect.height * (vertical ? fraction : 0.5));
+  return new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: transfer,
+    clientX: x, clientY: y, screenX: window.mozInnerScreenX + x, screenY: window.mozInnerScreenY + y });
+};
+window.textfoxTestGroupDrag = { source, first, second, group, tabs: [start, first, second, end], eventAt };
+source.dispatchEvent(eventAt("dragstart", source, 0.5));
+transfer.dropEffect = "move";
+for (const tab of forward ? [first, second] : [second, first]) {
+  tab.dispatchEvent(eventAt("dragover", tab, forward ? 0.25 : 0.75));
+}
+""", forward)
+        try:
+            assert execute("""
+const { source, first, second, group } = window.textfoxTestGroupDrag;
+const label = group.querySelector(".tab-group-label-container");
+return label.style.transform && label.style.transform === first.style.transform &&
+  label.style.transform === second.style.transform && source._dragData.dropElement === group;
+"""), (orientation, forward)
+            execute("""
+const { first, second, eventAt } = window.textfoxTestGroupDrag;
+const target = arguments[0] ? second : first;
+target.dispatchEvent(eventAt("drop", target, arguments[0] ? 0.25 : 0.75));
+""", forward)
+            wait_for(
+                lambda: execute("""
+const { source, first, second, group } = window.textfoxTestGroupDrag;
+return !source.group && first.group === group && second.group === group &&
+  (arguments[0] ? source._tPos === second._tPos + 1 : source._tPos === first._tPos - 1);
+""", forward), bool, "tab lands outside the intact native group",
+            )
+        finally:
+            execute("""
+gBrowser.tabContainer.tabDragAndDrop.finishAnimateTabMove();
+for (const tab of window.textfoxTestGroupDrag.tabs) gBrowser.removeTab(tab, { animate: false });
+delete window.textfoxTestGroupDrag;
+""")
+    print(f"PASS unmodified drag keeps native groups together in both directions ({orientation})")
+
+
 def check_tab_move_menu(execute, orientation):
     execute((ROOT / "chrome/tab-move-menu.uc.js").read_text(encoding="utf-8"))
     state = execute("""
@@ -1782,6 +1836,11 @@ root.dispatchEvent(eventAt("dragover", 1, 0.5, 0.75));
 child.dispatchEvent(eventAt("dragover", 2, 0.54, 0.75));
 """)
     try:
+        transforms = execute("""
+const { root, child, last, next } = window.textfoxTestTree;
+return [root, child, last, next].map(tab => tab.style.transform);
+""")
+        assert transforms[0] and transforms[:3] == [transforms[0]] * 3 and not transforms[3], transforms
         wait_for(
             lambda: execute("""
 const { last } = window.textfoxTestTree;
@@ -1812,7 +1871,7 @@ const { source, root, child, last, next } = window.textfoxTestTree;
 for (const tab of [source, child, last, root, next]) gBrowser.removeTab(tab, { animate: false });
 delete window.textfoxTestTree;
 """)
-    print("PASS unmodified tree drag reorders after a foreign subtree without nesting")
+    print("PASS unmodified tree drag keeps a foreign subtree together and reorders at its edge")
 
 
 def check_pinned_row_drop(execute):
@@ -1926,6 +1985,7 @@ def main():
         if not args.smoke:
             check_compact_frame_titles(execute)
             check_tab_drop_position(execute, "horizontal")
+            check_native_group_drag(execute, "horizontal")
             check_tab_move_menu(execute, "horizontal")
             check_native_moves_across_groups(execute)
     with gecko_profile(browser, preferences=PREFERENCES, theme_dir=ROOT) as (_, _, execute):
@@ -1956,6 +2016,7 @@ def main():
         check_waterfox_appearance(execute, "vertical")
         check_frame_spacing(execute)
         check_tab_drop_position(execute, "vertical")
+        check_native_group_drag(execute, "vertical")
         check_shift_drop_requires_parent(execute)
         check_shift_preserves_native_drops(execute)
         check_tree_reorder_keeps_root(execute)

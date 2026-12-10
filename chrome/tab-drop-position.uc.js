@@ -25,12 +25,14 @@
 
   const dragAndDrop = tabs.tabDragAndDrop;
   const updateTabStyles = dragAndDrop?._updateTabStylesOnDrag;
+  const animateTabMove = dragAndDrop?._animateTabMove;
   const treeDnD = window.TreeTabsDnD;
   const nativeAttachTarget = treeDnD?.getAttachTarget;
   const nativePlacementBetween = treeDnD?._placementBetween;
   const centeredDrags = new WeakSet();
   const rootPlacements = new WeakSet();
   const rejectedDrops = new WeakSet();
+  const blockDrops = new WeakMap();
 
   function isLocalMove(container, event, dragged) {
     return container === tabs && dragged?.container === tabs && !dragged.multiselected &&
@@ -106,6 +108,76 @@
     dragAndDrop._updateTabStylesOnDrag = centerDraggedTab;
   }
 
+  function getDropBlock(dragged, target) {
+    const browser = window.gBrowser;
+    const group = browser.isTabGroup(target) ? target : target.group;
+    const elements = tabs.dragAndDropElements;
+    if (group && group !== dragged.group) {
+      return { group, items: elements.filter(item => item.group === group) };
+    }
+    if (!treeDnD?._isEnabled?.(tabs) || browser.isTabGroupLabel(target)) return null;
+    const service = browser.TreeTabsService;
+    const tab = treeDnD._getLogicalTab(target);
+    if (!tab?.matches(".tabbrowser-tab")) return null;
+    const root = service.getAncestors(tab).at(-1) ?? tab;
+    const source = treeDnD._getLogicalTab(dragged);
+    if (!root.hasAttribute("data-tree-has-children") ||
+        source === root || service.getAncestors(source).includes(root)) return null;
+    const branch = new Set([root, ...service.getDescendants(root)].map(tab => tab.splitview || tab));
+    const items = elements.filter(item => branch.has(item));
+    return items.length > 1 ? { items } : null;
+  }
+
+  function keepDropBlocksTogether(event) {
+    const dragged = event.dataTransfer.mozGetDataAt(tabType, 0);
+    const data = dragged?._dragData;
+    const previous = blockDrops.get(data);
+    if (previous) {
+      // Gecko uses the original index and target to compute its next animation frame.
+      Object.assign(data, previous.nativeDrop);
+      for (const [row, transform] of previous.transforms) row.style.transform = transform;
+      blockDrops.delete(data);
+      if (event.shiftKey) delete data.animLastScreenPos;
+    }
+
+    const result = animateTabMove.call(this, event);
+    if (event.shiftKey || !data?.dropElement || !dragged.matches(".tabbrowser-tab") ||
+        dragged.pinned || tabs.pinnedTabsContainer?.contains(event.target) ||
+        !isLocalMove(tabs, event, dragged)) return result;
+
+    const block = getDropBlock(dragged, data.dropElement);
+    if (!block?.items.length) return result;
+    const first = block.items[0];
+    const last = block.items.at(-1);
+    const before = dragged.elementIndex > last.elementIndex;
+    const vertical = tabs.verticalMode;
+    const size = vertical ? data.tabHeight : data.tabWidth;
+    const direction = this._rtlMode ? -1 : 1;
+    const shift = `${vertical ? "translateY" : "translateX"}(${size * direction * (before ? 1 : -1)}px)`;
+    const transforms = new Map();
+    for (const item of block.items) {
+      const row = item.closest(".tab-group-label-container") ?? item;
+      transforms.set(row, row.style.transform);
+      row.style.transform = shift;
+    }
+
+    const nativeDrop = { dropElement: data.dropElement, dropBefore: data.dropBefore };
+    data.dropElement = block.group ?? (before ? first : last);
+    data.dropBefore = before;
+    const edge = before ? first : last;
+    blockDrops.set(data, {
+      nativeDrop,
+      transforms,
+      position: { target: edge.closest(".tab-group-label-container") ?? edge, before },
+    });
+    this._clearDragOverGroupingTimer?.();
+    delete data.shouldDropIntoCollapsedTabGroup;
+    tabs.removeAttribute("movingtab-addToGroup");
+    return result;
+  }
+
+  if (typeof animateTabMove === "function") dragAndDrop._animateTabMove = keepDropBlocksTogether;
+
   function maskBehindDraggedTab(dragged, vertical, edge, start, end) {
     const frame = dragged.querySelector(":scope > .tab-stack > .tab-background") ?? dragged;
     const bounds = frame.getBoundingClientRect();
@@ -145,10 +217,10 @@
     };
   }
 
-  function showPosition(dragged, afterBranch) {
+  function showPosition(dragged, position) {
     const data = dragged._dragData;
-    const target = afterBranch ?? data?.dropElement;
-    if (!target?.isConnected || (!afterBranch && typeof data.dropBefore !== "boolean")) {
+    const target = position?.target ?? data?.dropElement;
+    if (!target?.isConnected || (!position && typeof data.dropBefore !== "boolean")) {
       return false;
     }
 
@@ -165,7 +237,7 @@
       ? tabs.pinnedTabsContainer?.getBoundingClientRect()
       : tabs.arrowScrollbox?.scrollClientRect) ?? tabs.getBoundingClientRect();
     const destination = slot?.rect ?? item;
-    const before = !afterBranch && (Boolean(slot) || data.dropBefore);
+    const before = position?.before ?? (Boolean(slot) || data.dropBefore);
     const drawBefore = vertical ? before : before !== rtl;
     const targetEdge = vertical
       ? (drawBefore ? destination.top : destination.bottom)
@@ -188,15 +260,15 @@
     return true;
   }
 
-  function followPosition(dragged, afterBranch) {
+  function followPosition(dragged, position) {
     if (!tabs.hasAttribute("movingtab")) {
       hide();
       return;
     }
-    const visible = showPosition(dragged, afterBranch);
+    const visible = showPosition(dragged, position);
     indicator.hidden = !visible;
     tabs.toggleAttribute("textfox-drop-between", visible);
-    update = window.requestAnimationFrame(() => followPosition(dragged, afterBranch));
+    update = window.requestAnimationFrame(() => followPosition(dragged, position));
   }
 
   tabs.addEventListener("dragover", event => {
@@ -210,18 +282,19 @@
         !tabs.tabDragAndDrop?._tabDropIndicator?.hidden || dragged._dragData?.fromTabList) {
       return;
     }
-    let afterBranch;
-    if (treeDnD?._isEnabled?.(tabs) && !dragged.pinned && isLocalMove(tabs, event, dragged)) {
+    let position = blockDrops.get(dragged._dragData)?.position;
+    if (!position && treeDnD?._isEnabled?.(tabs) && !dragged.pinned && isLocalMove(tabs, event, dragged)) {
       const placement = treeDnD._previewDropPlacement?.(event, dragged);
       if (rootPlacements.has(placement)) {
         const service = window.gBrowser.TreeTabsService;
         const moving = treeDnD._getMovingSet(treeDnD._getLogicalTab(dragged));
-        afterBranch = service.getDescendants(placement.insertAfter).findLast(
+        const target = service.getDescendants(placement.insertAfter).findLast(
           tab => treeDnD._isPlacementCandidate(tab, moving)
         ) ?? placement.insertAfter;
+        position = { target, before: false };
       }
     }
-    update = window.requestAnimationFrame(() => followPosition(dragged, afterBranch));
+    update = window.requestAnimationFrame(() => followPosition(dragged, position));
   }, { signal });
 
   tabs.addEventListener("dragleave", event => {
@@ -256,6 +329,9 @@
     indicator.remove();
     if (dragAndDrop?._updateTabStylesOnDrag === centerDraggedTab) {
       dragAndDrop._updateTabStylesOnDrag = updateTabStyles;
+    }
+    if (dragAndDrop?._animateTabMove === keepDropBlocksTogether) {
+      dragAndDrop._animateTabMove = animateTabMove;
     }
     if (treeDnD?.getAttachTarget === getAttachTarget) {
       treeDnD.getAttachTarget = nativeAttachTarget;
