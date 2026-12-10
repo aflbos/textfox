@@ -152,8 +152,12 @@ box#vertical-tabs {
 }
 
 .tabbrowser-tab > .tab-stack > .tab-background {
-  border: 1px solid var(--tf-border) !important;
+  border: 1px solid var(--textfox-tab-group-border, var(--tf-border)) !important;
   border-radius: var(--tf-rounding) !important;
+}
+
+tab-group {
+  --textfox-tab-group-border: var(--tab-group-line-color, var(--tab-group-color));
 }
 
 .tab-background:is([selected], [multiselected]) {
@@ -166,7 +170,7 @@ box#vertical-tabs {
 
 /* The active tab keeps a thicker edge even while another tab is hovered. */
 .tabbrowser-tab[visuallyselected] > .tab-stack > .tab-background {
-  border-color: var(--tf-accent) !important;
+  border-color: var(--textfox-tab-group-border, var(--tf-accent)) !important;
   border-block-end-width: 3px !important;
 }
 

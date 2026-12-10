@@ -118,6 +118,10 @@
   /* Adaptive themes can supply an accent identical to the rail background. */
   --textfox-tree-guide-color: color-mix(in srgb, currentColor 75%, var(--tf-accent));
 
+  .tabbrowser-tab[textfox-tree-color] {
+    --textfox-tab-group-border: var(--textfox-tree-color);
+  }
+
   .tabbrowser-tab[textfox-tree-line] {
     --textfox-tree-side: left;
 
@@ -185,6 +189,10 @@
 @media -moz-pref("textfox.sine.treeGuides", "accent") and (not (forced-colors)) {
   #vertical-tabs[tree-tabs-enabled] #tabbrowser-tabs[orient="vertical"][expanded] {
     --textfox-tree-guide-color: color-mix(in srgb, currentColor 60%, var(--tf-accent));
+
+    .tabbrowser-tab[textfox-tree-color-auto]::before {
+      color: var(--textfox-tree-guide-color);
+    }
 
     .tabbrowser-tab[data-tree-parent]:not([textfox-tree-line]) {
       border-inline-start: 1px solid color-mix(in srgb, var(--tf-accent) 45%, transparent) !important;

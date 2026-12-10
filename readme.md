@@ -121,15 +121,16 @@ em `about:config` e reinicie o Waterfox.
 >   indicadores de proteção e contêiner. A barra de status pode ser exibida sem
 >   moldura e sem título, com os controles e o texto de status disponíveis.
 >   Com as abas em árvore e a lateral expandida, as guias contínuas seguem o
->   recuo de cada nível. Elas podem ser neutras, usar a cor de destaque do
->   Textfox ou ficar ocultas. Os títulos
+>   recuo de cada nível. Elas podem usar a cor da árvore, usar a cor de destaque
+>   do Textfox ou ficar ocultas. Os títulos
 >   podem ser ocultados por área, e a opção geral continua ocultando todos.
 >   Com a barra retraída, as setas mostram quais abas têm filhas, as guias
 >   contínuas ligam cada pai às filhas visíveis e o número indica quantas
 >   estão recolhidas.
 >   Clique na seta para abrir ou recolher o ramo pela própria barra retraída.
->   Use **Cor da árvore** no menu de contexto de uma aba do ramo para colorir
->   as guias e o marcador da raiz. A cor acompanha a raiz na sessão.
+>   O Textfox escolhe uma cor para as guias, os contornos e o marcador de cada
+>   árvore. Use **Cor da árvore** no menu de contexto de uma aba do ramo para
+>   personalizar a cor. A escolha acompanha a raiz na sessão.
 >   Em **Cores por área**, menus de contexto, barra lateral e barra de status
 >   podem usar o padrão do Textfox, cores neutras ou as cores do tema ativo.
 >   Com o Adaptive Tab Bar Colour, as duas primeiras áreas usam suas cores

@@ -27,6 +27,9 @@
     ["pink", portuguese ? "Rosa" : "Pink"],
     ["purple", portuguese ? "Roxo" : "Purple"],
   ]);
+  const treeColors = [...palette.keys()];
+  const automaticTreeColors = new WeakMap();
+  let nextReusedTreeColor = 0;
   const labels = portuguese
     ? {
         vertical: ["Mover uma posição para cima", "Mover uma posição para baixo"],
@@ -62,6 +65,31 @@
     return palette.has(color) ? color : "";
   }
 
+  function assignTreeColors(roots) {
+    const saved = new Map([...roots].map(root => [root, getSavedTreeColor(root)]));
+    const available = new Set(treeColors);
+    const automatic = [];
+    for (const [root, color] of saved) {
+      if (color) available.delete(color);
+      else automatic.push(root);
+    }
+
+    const colors = new Map();
+    for (const root of automatic) {
+      const color = automaticTreeColors.get(root);
+      if (available.delete(color)) colors.set(root, color);
+    }
+    for (const root of automatic) {
+      if (colors.has(root)) continue;
+      const color = available.values().next().value ?? automaticTreeColors.get(root)
+        ?? treeColors[nextReusedTreeColor++ % treeColors.length];
+      available.delete(color);
+      automaticTreeColors.set(root, color);
+      colors.set(root, color);
+    }
+    return { saved, automatic: colors };
+  }
+
   function paintTreeLines() {
     treeFrame = 0;
     const expanded = tabs.hasAttribute("expanded");
@@ -77,7 +105,9 @@
       const ancestors = tree.getAncestors(tab);
       return { root: ancestors.at(-1) ?? tab, ancestors: new Set(ancestors) };
     });
-    const colors = new Map();
+    const roots = new Set(ancestry.map(({ root }) => root)
+      .filter(root => root.hasAttribute("data-tree-has-children")));
+    const colors = assignTreeColors(roots);
     const lastChildren = new Map();
     const tracks = rows.map(() => []);
     const depth = tab => expanded
@@ -117,15 +147,14 @@
         lines.push(`${ink} var(--textfox-tree-side) ${start} top 50% / ${width} 1px no-repeat`);
       }
       const { root } = ancestry[index];
-      if (!colors.has(root)) {
-        colors.set(root, root.hasAttribute("data-tree-has-children") ? getSavedTreeColor(root) : "");
-      }
-      const color = colors.get(root);
+      const automatic = colors.automatic.get(root);
+      const color = colors.saved.get(root) || automatic;
       if (!lines.length && !color && !paintedTreeRows.has(tab)) continue;
       tab.style.setProperty("--textfox-tree-lines", lines.join(", "));
       tab.toggleAttribute("textfox-tree-line", lines.length > 0);
       if (color) tab.setAttribute("textfox-tree-color", color);
       else tab.removeAttribute("textfox-tree-color");
+      tab.toggleAttribute("textfox-tree-color-auto", Boolean(automatic));
       tab.toggleAttribute("textfox-tree-color-root", Boolean(color && tab === root));
       if (lines.length || color) nextPainted.add(tab);
     }
@@ -139,6 +168,7 @@
     tab.style.removeProperty("--textfox-tree-lines");
     tab.removeAttribute("textfox-tree-line");
     tab.removeAttribute("textfox-tree-color");
+    tab.removeAttribute("textfox-tree-color-auto");
     tab.removeAttribute("textfox-tree-color-root");
   }
 
@@ -295,7 +325,7 @@
   const colorPopup = document.createXULElement("menupopup");
   colorMenu.append(colorPopup);
 
-  const colorItems = [...palette, ["", portuguese ? "Voltar ao padrão" : "Use Default"]]
+  const colorItems = [...palette, ["", portuguese ? "Automática" : "Automatic"]]
     .map(([color, label]) => {
       const item = document.createXULElement("menuitem");
       item.setAttribute("type", "radio");

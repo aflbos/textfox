@@ -1288,6 +1288,34 @@ delete window.textfoxTestDrag;
     print(f"PASS {orientation} drag stays centered, highlights the native drop edge and clears on drop")
 
 
+def check_native_group_colors(execute, orientation):
+    state = execute("""
+const selected = gBrowser.selectedTab;
+const [first, second, ungrouped] = Array.from({ length: 3 }, () =>
+  gBrowser.addTrustedTab("about:blank", { skipAnimation: true })
+);
+for (const tab of [first, second, ungrouped]) tab.style.setProperty("--tf-border-transition", "0s");
+const firstGroup = gBrowser.addTabGroup([first], { color: "blue", insertBefore: first });
+gBrowser.addTabGroup([second], { color: "orange", insertBefore: second });
+const border = tab => getComputedStyle(tab.querySelector(".tab-background")).borderTopColor;
+const guide = tab => getComputedStyle(tab.querySelector(".tab-group-line")).backgroundColor;
+try {
+  gBrowser.selectedTab = first;
+  const original = border(first);
+  const distinct = original !== border(second) && border(second) !== border(ungrouped);
+  const guidesMatch = border(first) === guide(first) && border(second) === guide(second);
+  firstGroup.color = "purple";
+  return { distinct, guidesMatch, original, border: border(first), guide: guide(first) };
+} finally {
+  gBrowser.selectedTab = selected;
+  for (const tab of [first, second, ungrouped]) gBrowser.removeTab(tab, { animate: false });
+}
+""")
+    assert state["distinct"] and state["guidesMatch"], state
+    assert state["original"] != state["border"] == state["guide"], state
+    print(f"PASS native group colors apply to tab frames and guides ({orientation})")
+
+
 def check_native_moves_across_groups(execute):
     state = execute("""
 const selected = gBrowser.selectedTab;
@@ -1474,10 +1502,12 @@ return (async () => {
     [true, false, false, true, false, false, false].map(createLazyBrowser =>
       gBrowser.addTrustedTab("about:blank", { skipAnimation: true, createLazyBrowser })
     );
+  for (const tab of [root, first, secondRoot]) tab.style.setProperty("--tf-border-transition", "0s");
   const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
   const settle = async () => { await frame(); await frame(); };
   const colorOf = tab => tab.getAttribute("textfox-tree-color");
   const guide = tab => getComputedStyle(tab, "::before").color;
+  const border = tab => getComputedStyle(tab.querySelector(".tab-background")).borderTopColor;
   const marker = tab => getComputedStyle(tab.querySelector(".tab-stack"), "::after").backgroundColor;
   const option = value => [...popup.children].find(item => item.getAttribute("value") === value);
   const showColors = tab => {
@@ -1493,6 +1523,11 @@ return (async () => {
     tree.attachTab(first, root);
     tree.attachTab(migrating, root);
     tree.attachTab(secondChild, secondRoot);
+    await settle();
+    const automatic = root.hasAttribute("textfox-tree-color-auto") &&
+      secondRoot.hasAttribute("textfox-tree-color-auto") && colorOf(root) !== colorOf(secondRoot) &&
+      border(root) === border(first) && border(first) === guide(first) &&
+      border(secondRoot) !== border(root);
     choose(first, "blue");
     choose(secondRoot, "orange");
     await settle();
@@ -1525,13 +1560,16 @@ return (async () => {
 
     if (!controller.sidebarMain.expanded) controller.handleToolbarButtonClick();
     await settle();
+    const selected = gBrowser.selectedTab;
+    gBrowser.selectedTab = first;
     const expanded = gBrowser.tabContainer.hasAttribute("expanded") &&
-      guide(root) === guide(first) && marker(root) === guide(root);
+      guide(root) === guide(first) && marker(root) === guide(root) && border(first) === guide(first);
+    gBrowser.selectedTab = selected;
     choose(root, "");
     await settle();
-    const reset = !colorOf(root) && !colorOf(first) &&
-      !root.hasAttribute("textfox-tree-color-root") && !SessionStore.getCustomTabValue(root, key);
-    return { initial, applied, menuState, saved, collapsed, inherited, reloaded, expanded, reset };
+    const reset = root.hasAttribute("textfox-tree-color-auto") && colorOf(root) === colorOf(first) &&
+      colorOf(root) !== colorOf(restored) && !SessionStore.getCustomTabValue(root, key);
+    return { automatic, initial, applied, menuState, saved, collapsed, inherited, reloaded, expanded, reset };
   } finally {
     context.contextTab = oldContextTab;
     context.multiselected = oldMultiselected;
@@ -1873,6 +1911,7 @@ def main():
         assert not execute("return Services.prefs.getBoolPref('sidebar.verticalTabs', false);")
         assert execute(tab_height) > 0, "Selected horizontal tab is invisible in a fresh profile"
         check_tab_states(execute, "horizontal")
+        check_native_group_colors(execute, "horizontal")
         check_density(execute)
         execute("document.documentElement.style.setProperty('--tf-display-horizontal-tabs', 'none');")
         assert execute(tab_height) == 0, "Explicit horizontal tab override was ignored"
@@ -1897,6 +1936,7 @@ def main():
         assert execute(tab_height) > 0, "Selected vertical tab is invisible"
         assert execute("return document.getElementById('TabsToolbar').getBoundingClientRect().height;") == 0
         check_tab_states(execute, "vertical")
+        check_native_group_colors(execute, "vertical")
         check_sine_script_lifecycle(execute)
         check_density(execute, vertical=True)
         check_sine_urlbar_and_status(execute)
