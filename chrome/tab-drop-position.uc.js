@@ -26,9 +26,7 @@
   const dragAndDrop = tabs.tabDragAndDrop;
   const updateTabStyles = dragAndDrop?._updateTabStylesOnDrag;
   const animateTabMove = dragAndDrop?._animateTabMove;
-  const treeDnD = window.TreeTabsDnD;
-  const nativeAttachTarget = treeDnD?.getAttachTarget;
-  const nativePlacementBetween = treeDnD?._placementBetween;
+  let treeDnD, nativeAttachTarget, nativePlacementBetween;
   const centeredDrags = new WeakSet();
   const rootPlacements = new WeakSet();
   const rejectedDrops = new WeakSet();
@@ -73,7 +71,7 @@
     const local = event && isLocalMove(tabs, event, dragged);
     if (event?.shiftKey && isTreeAttachmentMove(tabs, event, dragged)) return null;
     const placement = nativePlacementBetween.call(this, service, previous, next, dragged, event, movingSet);
-    if (!local || !placement?.parent || placement.parent === service.getParent(this._getLogicalTab(dragged))) {
+    if (!local || !placement?.parent || service.getParent(this._getLogicalTab(dragged))) {
       return placement;
     }
 
@@ -84,12 +82,23 @@
     return replacement;
   }
 
-  if (typeof nativeAttachTarget === "function") {
-    treeDnD.getAttachTarget = getAttachTarget;
+  function installTreeHandlers() {
+    const current = window.TreeTabsDnD;
+    if (signal.aborted || !current || typeof current.getAttachTarget !== "function" ||
+        typeof current._placementBetween !== "function") return;
+    treeDnD = current;
+    if (current.getAttachTarget !== getAttachTarget) {
+      nativeAttachTarget = current.getAttachTarget;
+      current.getAttachTarget = getAttachTarget;
+    }
+    if (current._placementBetween !== placementBetween) {
+      nativePlacementBetween = current._placementBetween;
+      current._placementBetween = placementBetween;
+    }
   }
-  if (typeof nativePlacementBetween === "function") {
-    treeDnD._placementBetween = placementBetween;
-  }
+  installTreeHandlers();
+  window.delayedStartupPromise?.then(installTreeHandlers);
+  tabs.addEventListener("dragstart", installTreeHandlers, { capture: true, signal });
 
   function centerDraggedTab(dragged, dropEffect) {
     const data = dragged._dragData;
@@ -403,12 +412,39 @@
       transfer.dropEffect = "move";
     }
   }, { capture: true, signal });
+  function wouldChangeParent(event, dragged) {
+    if (!treeDnD?._isEnabled?.(tabs) || dragged?.container !== tabs || dragged.pinned ||
+        !dragged._dragData || dragAndDrop.getDropEffectForTabDrag(event) !== "move") return false;
+    const node = treeDnD._getLogicalTab(dragged);
+    if (!node?.matches(".tabbrowser-tab")) return false;
+    const service = window.gBrowser.TreeTabsService;
+    const hasFamily = tab => service.getParent(tab) || service.getChildren(tab).length;
+    if (dragged.multiselected) {
+      // Waterfox rebuilds multiselected relationships from the final flat order.
+      return window.gBrowser.selectedTabs.some(hasFamily) ||
+        Boolean(treeDnD._previewDropPlacement(event, dragged)?.parent);
+    }
+    if (treeDnD._isDropIntoPinnedArea(tabs, event)) return Boolean(hasFamily(node));
+    if ((event.altKey || event.ctrlKey) && hasFamily(node)) return true;
+
+    // Waterfox detaches children during prepareDrop if its target is inside the moving branch.
+    const target = dragged._dragData.dropElement;
+    if (target && treeDnD._dropElementContainsAnyTab(target, [node, ...service.getDescendants(node)])) {
+      return true;
+    }
+    return treeDnD._previewDropPlacement(event, dragged)?.parent !== service.getParent(node);
+  }
+
   window.addEventListener("drop", event => {
     hide();
     clearMovingBranch();
     if (!tabs.contains(event.target)) return;
-    const dragged = getShiftDraggedTab(event);
-    if (!dragged || treeDnD.getAttachTarget(tabs, event, dragged)) return;
+    const transfer = event.dataTransfer;
+    if (!transfer?.mozItemCount || transfer.mozTypesAt(0)[0] !== tabType) return;
+    const dragged = transfer.mozGetDataAt(tabType, 0);
+    if (event.shiftKey) {
+      if (!getShiftDraggedTab(event) || treeDnD.getAttachTarget(tabs, event, dragged)) return;
+    } else if (!wouldChangeParent(event, dragged)) return;
 
     rejectedDrops.add(dragged._dragData);
     event.preventDefault();

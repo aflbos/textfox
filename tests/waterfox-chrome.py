@@ -1874,6 +1874,38 @@ delete window.textfoxTestTree;
     print("PASS unmodified tree drag keeps a foreign subtree together and reorders at its edge")
 
 
+def check_plain_drag_preserves_parent(execute):
+    assert execute("""
+const [parent, child, outside] = Array.from({ length: 3 }, () =>
+  gBrowser.addTrustedTab("about:blank", { skipAnimation: true })
+);
+const tree = gBrowser.TreeTabsService;
+tree.attachTab(child, parent);
+const transfer = new DataTransfer();
+const send = (type, tab, fraction) => {
+  const box = tab.getBoundingClientRect();
+  const x = Math.round(box.left + box.width / 2);
+  const y = Math.round(box.top + box.height * fraction);
+  tab.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: transfer,
+    clientX: x, clientY: y, screenX: window.mozInnerScreenX + x, screenY: window.mozInnerScreenY + y }));
+};
+try {
+  send("dragstart", child, 0.5);
+  transfer.dropEffect = "move";
+  send("dragover", outside, 0.95);
+  let reachedNativeDrop = false;
+  const listener = () => { reachedNativeDrop = true; };
+  outside.addEventListener("drop", listener, { once: true });
+  send("drop", outside, 0.95);
+  return !reachedNativeDrop && tree.getParent(child) === parent;
+} finally {
+  gBrowser.tabContainer.tabDragAndDrop.finishAnimateTabMove();
+  for (const tab of [child, parent, outside]) gBrowser.removeTab(tab, { animate: false });
+}
+"""), "A plain drop outside the parent must be rejected before Waterfox changes the tree"
+    print("PASS a plain drag cannot detach a child")
+
+
 def check_dragged_parent_carries_branch(execute):
     initial = execute("""
 const [parent, child, grandchild, target, after] = Array.from({ length: 5 }, () =>
@@ -2092,6 +2124,7 @@ def main():
         check_shift_preserves_native_drops(execute)
         check_tree_reorder_keeps_root(execute)
         check_dragged_parent_carries_branch(execute)
+        check_plain_drag_preserves_parent(execute)
         check_compact_frame_titles(execute, vertical=True)
         check_expanded_pinned_grid(execute)
         check_pinned_favicon_cache(execute)
