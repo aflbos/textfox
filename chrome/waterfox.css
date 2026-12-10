@@ -176,6 +176,13 @@
   }
 }
 
+/* Descendants float with the dragged parent without leaving the tab layout. */
+#vertical-tabs[tree-tabs-enabled] [textfox-dragged-branch] {
+  z-index: 3;
+  pointer-events: none;
+  background-color: var(--tf-sidebar-background);
+}
+
 /* Tab positions are transient during native resize and reorder animations. */
 #sidebar-container[sidebar-ongoing-animations] #vertical-tabs[tree-tabs-enabled]
   #tabbrowser-tabs[orient="vertical"] .tabbrowser-tab[textfox-tree-line]::before,

@@ -33,6 +33,8 @@
   const rootPlacements = new WeakSet();
   const rejectedDrops = new WeakSet();
   const blockDrops = new WeakMap();
+  const branchOrigins = new WeakMap();
+  let movingBranch;
 
   function isLocalMove(container, event, dragged) {
     return container === tabs && dragged?.container === tabs && !dragged.multiselected &&
@@ -90,10 +92,21 @@
   }
 
   function centerDraggedTab(dragged, dropEffect) {
-    const result = updateTabStyles.call(this, dragged, dropEffect);
     const data = dragged._dragData;
-    if (dropEffect === "move" && dragged.classList.contains("tabbrowser-tab") &&
-        dragged.hasAttribute("dragtarget") && data && !centeredDrags.has(data)) {
+    const firstMove = dropEffect === "move" && data && !centeredDrags.has(data) &&
+      dragged.classList.contains("tabbrowser-tab");
+    if (firstMove && !dragged.multiselected && dragged.hasAttribute("data-tree-has-children") &&
+        treeDnD?._isEnabled?.(tabs)) {
+      const rows = treeBranchItems(treeDnD._getLogicalTab(dragged)).filter(row => row !== dragged);
+      if (rows.length) {
+        const parent = dragged.getBoundingClientRect();
+        const offsets = new Map(rows.map(row => [row, row.getBoundingClientRect().top - parent.top]));
+        const height = rows.at(-1).getBoundingClientRect().bottom - parent.bottom;
+        branchOrigins.set(data, { rows, offsets, height, dragged });
+      }
+    }
+    const result = updateTabStyles.call(this, dragged, dropEffect);
+    if (firstMove && dragged.hasAttribute("dragtarget")) {
       // Gecko positions the dragged tab absolutely before translating it.
       // Read its center after that layout change and keep detachment offsets.
       const rect = dragged.getBoundingClientRect();
@@ -106,6 +119,63 @@
 
   if (typeof updateTabStyles === "function") {
     dragAndDrop._updateTabStylesOnDrag = centerDraggedTab;
+  }
+
+  function treeBranchItems(root) {
+    const service = window.gBrowser.TreeTabsService;
+    const branch = new Set([root, ...service.getDescendants(root)].map(tab => tab.splitview || tab));
+    return tabs.dragAndDropElements.filter(item => branch.has(item));
+  }
+
+  function restoreBranchTranslations(branch) {
+    for (const [row, translate] of branch.translations) row.style.translate = translate;
+    branch.translations.clear();
+  }
+
+  function clearMovingBranch() {
+    if (!movingBranch) return;
+    restoreBranchTranslations(movingBranch);
+    for (const row of movingBranch.rows) row.removeAttribute("textfox-dragged-branch");
+    delete movingBranch.data.animLastScreenPos;
+    movingBranch = null;
+  }
+
+  function prepareMovingBranch(event, dragged, data) {
+    const origin = branchOrigins.get(data);
+    const eligible = origin && !event.shiftKey && !event.ctrlKey && !event.altKey &&
+      isTreeAttachmentMove(tabs, event, dragged) &&
+      !treeDnD._isDropIntoPinnedArea?.(tabs, event);
+    if (!eligible || movingBranch?.data !== data) clearMovingBranch();
+    if (!eligible || movingBranch) return movingBranch;
+
+    for (const row of origin.rows) {
+      row.style.transform = "";
+      row.setAttribute("textfox-dragged-branch", "");
+    }
+    delete data.animLastScreenPos;
+    movingBranch = { ...origin, data, translations: new Map(),
+      excluded: new Set([...data.movingTabsSet, ...origin.rows]) };
+    return movingBranch;
+  }
+
+  function paintMovingBranch(branch) {
+    const translateRow = (row, offset) => {
+      branch.translations.set(row, row.style.translate);
+      row.style.translate = `0 ${offset}px`;
+    };
+    const parentTop = branch.dragged.getBoundingClientRect().top;
+    const offsets = branch.rows.map(row => parentTop + branch.offsets.get(row) - row.getBoundingClientRect().top);
+    branch.rows.forEach((row, index) => translateRow(row, offsets[index]));
+
+    // Native animation opens a one-tab gap. Shift the same rows by the remaining branch height.
+    for (const item of tabs.dragAndDropElements) {
+      if (branch.excluded.has(item) || item.pinned) continue;
+      const row = item.closest(".tab-group-label-container") ?? item;
+      const transform = row.style.transform;
+      if (transform.startsWith("translateY(")) {
+        translateRow(row, transform.startsWith("translateY(-") ? -branch.height : branch.height);
+      }
+    }
   }
 
   function getDropBlock(dragged, target) {
@@ -123,8 +193,7 @@
     const source = treeDnD._getLogicalTab(dragged);
     if (!root.hasAttribute("data-tree-has-children") ||
         source === root || service.getAncestors(source).includes(root)) return null;
-    const branch = new Set([root, ...service.getDescendants(root)].map(tab => tab.splitview || tab));
-    const items = elements.filter(item => branch.has(item));
+    const items = treeBranchItems(root);
     return items.length > 1 ? { items } : null;
   }
 
@@ -140,13 +209,34 @@
       if (event.shiftKey) delete data.animLastScreenPos;
     }
 
-    const result = animateTabMove.call(this, event);
+    const branch = prepareMovingBranch(event, dragged, data);
+    let result;
+    if (branch) {
+      restoreBranchTranslations(branch);
+      const nativeMovingSet = data.movingTabsSet;
+      // Keep descendants at their original layout positions while excluding them as drop targets.
+      data.movingTabsSet = branch.excluded;
+      try {
+        result = animateTabMove.call(this, event);
+      } finally {
+        data.movingTabsSet = nativeMovingSet;
+      }
+    } else {
+      result = animateTabMove.call(this, event);
+    }
+
+    snapDropBlock.call(this, event, dragged, data);
+    if (branch) paintMovingBranch(branch);
+    return result;
+  }
+
+  function snapDropBlock(event, dragged, data) {
     if (event.shiftKey || !data?.dropElement || !dragged.matches(".tabbrowser-tab") ||
         dragged.pinned || tabs.pinnedTabsContainer?.contains(event.target) ||
-        !isLocalMove(tabs, event, dragged)) return result;
+        !isLocalMove(tabs, event, dragged)) return;
 
     const block = getDropBlock(dragged, data.dropElement);
-    if (!block?.items.length) return result;
+    if (!block?.items.length) return;
     const first = block.items[0];
     const last = block.items.at(-1);
     const before = dragged.elementIndex > last.elementIndex;
@@ -173,7 +263,6 @@
     this._clearDragOverGroupingTimer?.();
     delete data.shouldDropIntoCollapsedTabGroup;
     tabs.removeAttribute("movingtab-addToGroup");
-    return result;
   }
 
   if (typeof animateTabMove === "function") dragAndDrop._animateTabMove = keepDropBlocksTogether;
@@ -275,6 +364,7 @@
     // Use the index computed by the browser after its own dragover handler,
     // and keep the native indicator for copies, links and cross-window drops.
     hide();
+    if (event.ctrlKey || event.altKey) clearMovingBranch();
     if (getShiftDraggedTab(event)) return;
     const transfer = event.dataTransfer;
     const dragged = transfer?.mozItemCount ? transfer.mozGetDataAt(tabType, 0) : null;
@@ -300,10 +390,12 @@
   tabs.addEventListener("dragleave", event => {
     if (!tabs.contains(event.relatedTarget)) {
       hide();
+      clearMovingBranch();
     }
   }, { signal });
   window.addEventListener("dragend", event => {
     hide();
+    clearMovingBranch();
     const transfer = event.dataTransfer;
     const dragged = transfer?.mozItemCount ? transfer.mozGetDataAt(tabType, 0) : null;
     // Suppress detachment only for a local drop this handler actually rejected.
@@ -313,6 +405,7 @@
   }, { capture: true, signal });
   window.addEventListener("drop", event => {
     hide();
+    clearMovingBranch();
     if (!tabs.contains(event.target)) return;
     const dragged = getShiftDraggedTab(event);
     if (!dragged || treeDnD.getAttachTarget(tabs, event, dragged)) return;
@@ -322,9 +415,13 @@
     event.stopImmediatePropagation();
     event.dataTransfer.dropEffect = "move";
   }, { capture: true, signal });
-  window.addEventListener("blur", hide, { signal });
+  window.addEventListener("blur", () => {
+    hide();
+    clearMovingBranch();
+  }, { signal });
   window.addUnloadListener?.(() => {
     hide();
+    clearMovingBranch();
     controller.abort();
     indicator.remove();
     if (dragAndDrop?._updateTabStylesOnDrag === centerDraggedTab) {

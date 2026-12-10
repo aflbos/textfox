@@ -1874,6 +1874,77 @@ delete window.textfoxTestTree;
     print("PASS unmodified tree drag keeps a foreign subtree together and reorders at its edge")
 
 
+def check_dragged_parent_carries_branch(execute):
+    initial = execute("""
+const [parent, child, grandchild, target, after] = Array.from({ length: 5 }, () =>
+  gBrowser.addTrustedTab("about:blank", { skipAnimation: true })
+);
+const tree = gBrowser.TreeTabsService;
+tree.attachTab(child, parent);
+tree.attachTab(grandchild, child);
+const rows = [parent, child, grandchild];
+const boxes = new Map([...rows, target, after].map(tab => [tab, tab.getBoundingClientRect()]));
+const transfer = new DataTransfer();
+const eventAt = (type, tab, offset, shiftKey = false) => {
+  const box = boxes.get(tab);
+  const x = Math.round(box.left + box.width * 0.4);
+  const y = Math.round(box.top + box.height / 2) + offset;
+  return new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: transfer,
+    clientX: x, clientY: y, screenX: window.mozInnerScreenX + x, screenY: window.mozInnerScreenY + y, shiftKey });
+};
+window.textfoxTestParentDrag = { parent, child, grandchild, target, after, rows, eventAt, boxes };
+parent.dispatchEvent(eventAt("dragstart", parent, 0));
+transfer.dropEffect = "move";
+parent.dispatchEvent(eventAt("dragover", parent, 5));
+return {
+  offsets: rows.map(tab => tab.getBoundingClientRect().top - boxes.get(tab).top),
+  following: [child, grandchild].every(tab => tab.hasAttribute("textfox-dragged-branch")),
+};
+""")
+    try:
+        offsets = initial["offsets"]
+        assert initial["following"] and all(abs(offset - offsets[0]) < 1 for offset in offsets), initial
+        assert execute("""
+const { parent, child, grandchild, eventAt } = window.textfoxTestParentDrag;
+parent.dispatchEvent(eventAt("dragover", parent, 6, true));
+const suspended = [child, grandchild].every(tab => !tab.style.translate &&
+  !tab.hasAttribute("textfox-dragged-branch"));
+parent.dispatchEvent(eventAt("dragover", parent, 6));
+return suspended && child.style.translate && child.style.translate === grandchild.style.translate;
+""")
+        gap = execute("""
+const { parent, grandchild, target, after, eventAt, boxes } = window.textfoxTestParentDrag;
+target.dispatchEvent(eventAt("dragover", target, 6));
+after.dispatchEvent(eventAt("dragover", after, -10));
+const shift = new DOMMatrixReadOnly(target.style.transform).m42;
+const extra = parseFloat(target.style.translate.split(" ").at(-1)) || 0;
+return [Math.abs(shift + extra), boxes.get(grandchild).bottom - boxes.get(parent).top];
+""")
+        assert abs(gap[0] - gap[1]) < 1, gap
+        execute("""
+const { after, eventAt } = window.textfoxTestParentDrag;
+after.dispatchEvent(eventAt("drop", after, -10));
+""")
+        wait_for(
+            lambda: execute("""
+const { parent, child, grandchild, target, after, rows } = window.textfoxTestParentDrag;
+const tree = gBrowser.TreeTabsService;
+return target._tPos + 1 === parent._tPos && parent._tPos + 1 === child._tPos &&
+  child._tPos + 1 === grandchild._tPos && grandchild._tPos + 1 === after._tPos &&
+  tree.getParent(child) === parent && tree.getParent(grandchild) === child &&
+  [...rows, target, after].every(tab => !tab.style.translate && !tab.hasAttribute("textfox-dragged-branch"));
+"""), bool, "the complete branch settles at the new position",
+        )
+    finally:
+        execute("""
+gBrowser.tabContainer.tabDragAndDrop.finishAnimateTabMove();
+const { rows, target, after } = window.textfoxTestParentDrag;
+for (const tab of [...rows.toReversed(), target, after]) gBrowser.removeTab(tab, { animate: false });
+delete window.textfoxTestParentDrag;
+""")
+    print("PASS descendants follow the parent from the first drag movement and keep their hierarchy")
+
+
 def check_pinned_row_drop(execute):
     execute("""
 document.getElementById("vertical-tabs").style.inlineSize = arguments[0];
@@ -2020,6 +2091,7 @@ def main():
         check_shift_drop_requires_parent(execute)
         check_shift_preserves_native_drops(execute)
         check_tree_reorder_keeps_root(execute)
+        check_dragged_parent_carries_branch(execute)
         check_compact_frame_titles(execute, vertical=True)
         check_expanded_pinned_grid(execute)
         check_pinned_favicon_cache(execute)
