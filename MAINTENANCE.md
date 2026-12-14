@@ -33,7 +33,7 @@ python3 -B tests/nix-profile-gecko.py /path/to/browser
 
 The first command parses tracked Python, JavaScript, JSON, Bash and
 PowerShell files without running the installers, then runs every tracked
-Node test. Stage new files before checking them. Nix parsing, formatting and
+Node test and the Python report and publication tests. Stage new files before checking them. Nix parsing, formatting and
 build checks run in the Nix workflow. On Windows also run
 `./tests/sine-installer.ps1` in both Windows PowerShell and PowerShell 7.
 
@@ -76,6 +76,13 @@ python3 tests/waterfox-memory.py /path/to/waterfox --extended --json reports/ext
 python3 tests/benchmark-summary.py reports
 ```
 
+The summary validates all three files before printing. Schema 1 requires
+finite nonnegative times, p95 at least the median, all 18 scenarios and
+consistent run metadata. Memory samples must cover every tenth cycle from
+zero to the declared count. The reader checks the signed changes and
+slopes against the samples. A diagnostic identifies invalid fields.
+Only successful benchmark runs enter the CI history.
+
 Six fresh offline profiles cover shallow and deep trees under native Waterfox,
 the source CSS alone and the same CSS with all three scripts. Each uses the
 same vertical tree preferences and batches of 25 lazy tabs. The 100, 300 and
@@ -107,7 +114,7 @@ independently of retained objects. This exercises script reloads, not physical
 memory consumption over a full browsing day.
 
 The Waterfox workflow runs the comparison on manual dispatch, the validation
-branch and Mondays (2,000 extended cycles on Mondays). Each run publishes a
+branch and Mondays (2,000 extended cycles on Mondays). Each successful run publishes a
 summary and a JSON artifact named `waterfox-benchmarks-<run>-<attempt>`
 with up to 90 days of retention. Match revision, OS, architecture, browser
 version/build and workload before comparing. The revision identifies HEAD,
@@ -174,7 +181,13 @@ The release builder compares the entire list with the committed archive.
    All four workflows run on version tags. The Waterfox job verifies the version
    and logs the commit and ZIP digest. Wait for all jobs to pass.
 4. Build from a clean checkout of the reviewed commit. Use a new output
-   directory. The builder reads HEAD, ignoring uncommitted files. It packages
+   directory that does not exist yet. The builder stages all three files in
+   temporary storage under the destination parent, compares them with the
+   expected bytes and renames the complete directory into place. If interrupted
+   before publication, a hard kill may leave a temporary .textfox-release-*
+   directory. Never distribute that directory. Retry with the original target
+   if absent, or verify an existing candidate with --verify.
+   The builder reads HEAD, ignoring uncommitted files. It packages
    the theme, installers, Nix sources, license, guides and screenshots with LF as stored
    in Git, fixed ZIP timestamps and permissions from the Git tree. It omits
    development tools, tests and CI. Use the Git checkout for development.

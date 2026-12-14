@@ -1,10 +1,11 @@
-"""Run syntax checks and all Node tests from a Git checkout without launching a browser."""
+"""Run syntax checks and Node and Python contract tests from a Git checkout without launching a browser."""
 
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -49,6 +50,7 @@ def main():
     if not tests:
         raise RuntimeError("No Node tests found")
     run("node", "--test", *tests)
+    run(sys.executable, "-B", "tests/test_reports.py")
 
 
 if __name__ == "__main__":

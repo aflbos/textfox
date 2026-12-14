@@ -6,6 +6,7 @@ from io import BytesIO
 import json
 from pathlib import Path
 import subprocess
+from tempfile import TemporaryDirectory
 from zipfile import ZipFile, ZipInfo
 
 
@@ -46,11 +47,40 @@ def archive(commit):
     return output.getvalue()
 
 
+def verify(directory, artifacts):
+    for name, content in artifacts.items():
+        path = directory / name
+        if path.is_symlink() or not path.is_file() or path.read_bytes() != content:
+            raise ValueError(f"Release mismatch for {name}")
+
+
+def require_new_directory(directory):
+    if directory.exists() or directory.is_symlink():
+        raise FileExistsError(f"Choose a new release directory: {directory}")
+
+
+def publish(directory, artifacts):
+    require_new_directory(directory)
+    directory.parent.mkdir(parents=True, exist_ok=True)
+    # Same filesystem, one rename. TemporaryDirectory owns only the workspace,
+    # never the published directory, even if an exception follows the rename.
+    with TemporaryDirectory(prefix=".textfox-release-", dir=directory.parent) as scratch:
+        staged = Path(scratch) / "package"
+        staged.mkdir()
+        for name, content in artifacts.items():
+            (staged / name).write_bytes(content)
+        verify(staged, artifacts)
+        require_new_directory(directory)
+        staged.rename(directory)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--verify", action="store_true")
     args = parser.parse_args()
+    if not args.verify:
+        require_new_directory(args.directory)
     commit = git("rev-parse", "HEAD").decode().strip()
     payload = archive(commit)
     with ZipFile(BytesIO(payload)) as package:
@@ -71,18 +101,15 @@ def main():
     manifest = dict(commit=commit, version=version, sha256=digest, file="textfox.zip")
     artifacts = {"textfox.zip": payload, "SHA256SUMS": f"{digest}  textfox.zip\n".encode(),
                  "release.json": (json.dumps(manifest, indent=2) + "\n").encode()}
-    if not args.verify:
-        args.directory.mkdir(parents=True, exist_ok=True)
-    for name, content in artifacts.items():
-        path = args.directory / name
-        if args.verify:
-            if path.read_bytes() != content:
-                raise SystemExit(f"Release mismatch for {name}")
-        else:
-            with path.open("xb") as stream:
-                stream.write(content)
+    if args.verify:
+        verify(args.directory, artifacts)
+    else:
+        publish(args.directory, artifacts)
     print(json.dumps(manifest))
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (OSError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc

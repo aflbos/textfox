@@ -33,7 +33,7 @@ jobs:
       WATERFOX_SHA256: ${{ matrix.sha256 }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - name: Check syntax and Node contracts
+      - name: Check syntax, Node and Python contracts
         if: matrix.baseline
         run: python3 -B tests/check.py
       - name: Verify release tag and record source revision
@@ -88,7 +88,7 @@ jobs:
           python3 -u tests/waterfox-memory.py "$browser" --extended --cycles "$cycles" --json "$reports/extended.json"
           python3 tests/benchmark-summary.py "$reports" >> "$GITHUB_STEP_SUMMARY"
       - name: Archive benchmark history
-        if: always() && steps.benchmarks.outcome != 'skipped'
+        if: steps.benchmarks.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: waterfox-benchmarks-${{ github.run_id }}-${{ github.run_attempt }}
