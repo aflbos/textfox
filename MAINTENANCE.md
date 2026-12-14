@@ -133,10 +133,17 @@ versus selection, reduced motion, compact windows and light and dark themes. Run
 At 100% and 200%, check the selected label and address field against sampled
 painted backgrounds (4.5 to 1), plus the menu button and keyboard focus ring
 (3 to 1). The Waterfox vertical suite also samples the visible status bar.
+Run `python3 tests/gecko-accessibility.py /path/to/waterfox` to check
+accessible names, roles, selected state and focus with scripts loaded in
+both orientations. These isolated Gecko checks exercise browser emulation.
+They do not start a screen reader or change desktop settings.
 Before a release, also navigate by keyboard through the address bar, sidebar,
 tab menus and tree controls in both orientations. Check visible focus, text
 clipping at 200% scaling, native high contrast and screen reader labels.
-Record the environment, failures and exceptions in the release notes.
+With Narrator or NVDA, verify spoken tab name, selection, address input,
+menu button and tree disclosure state. Enable a Windows contrast theme and
+repeat focus, selection and drag checks. Restore personal settings afterwards.
+Record OS, reader and browser versions, failures and untested steps in the release notes.
 The automated checks sample specific states and cannot certify the whole UI.
 
 ## Release procedure
@@ -152,16 +159,24 @@ The automated checks sample specific states and cannot certify the whole UI.
    tested commit. Push the tag only when authorized. Never move a published tag.
    All four workflows run on version tags. The Waterfox job verifies the version
    and logs the commit and ZIP digest. Wait for all jobs to pass.
-4. Rebuild the archive on the same Linux runner toolchain from the tagged commit
-   using the commands below. Compare its digest with the tag job before attaching
-   it to the release. Include the full commit, SHA-256, CI links, tested versions
-   and known limitations. GitHub's automatic archives can have different bytes.
+4. Build from a clean checkout of the reviewed commit. Use a new output
+   directory. The builder reads HEAD, ignoring uncommitted files. It packages
+   the theme, installers, Nix sources, license and guides with LF as stored
+   in Git, fixed ZIP timestamps and permissions from the Git tree. It omits
+   development tools, tests and CI. Use the Git checkout for development.
+   Compare the manifest and digest with the Waterfox baseline CI candidate.
+   Verification rebuilds and compares all three files byte for byte.
 
 ```sh
-git rev-parse HEAD
-git archive --format=zip --prefix=textfox/ HEAD > textfox.zip
-sha256sum textfox.zip
+python3 tools/release.py ../candidate
+python3 tools/release.py ../candidate --verify
+(cd ../candidate && sha256sum -c SHA256SUMS)
 ```
+
+5. Attach textfox.zip, SHA256SUMS and release.json only after review. Record
+   the tested revisions, CI links and accessibility limitations. GitHub's
+   automatic source archives have different contents. Do not substitute them
+   when checking the published digest.
 
 The Sine repository installer follows main. For reproducibility use a verified
 tagged checkout with the [local installer](readme.md#instalação-local-e-configuração).

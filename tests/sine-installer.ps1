@@ -128,6 +128,15 @@ $cases = [ordered]@{
     Assert-True ([IO.File]::ReadAllText($baseline) -ceq "/* padrão v3 */") "O padrão registrado ficou desatualizado."
 
     Assert-True ([IO.File]::ReadAllText($contentConfig) -ceq "/* personal about overrides */") "Perdeu content-config.css."
+    $previousScript = New-InstallerCopy "rollback-source"
+    $previousChrome = Join-Path (Split-Path -Parent (Split-Path -Parent $previousScript)) "chrome"
+    [IO.File]::WriteAllText((Join-Path $previousChrome "config.css"), "/* v1 */")
+    [IO.File]::WriteAllText((Join-Path $previousChrome "preset.css"), "/* old preset */")
+    & $previousScript -ProfilePath $profile.Path
+    Assert-True ([IO.File]::ReadAllText($baseline) -ceq "/* v1 */") "Rollback did not restore defaults."
+    Assert-True ([IO.File]::ReadAllText((Join-Path $profile.Mod "chrome/preset.css")) -ceq "/* old preset */") "Rollback did not restore CSS."
+    Assert-True ([IO.File]::ReadAllText($config) -ceq $custom) "Rollback lost config.css."
+    Assert-True ([IO.File]::ReadAllText($contentConfig) -ceq "/* personal about overrides */") "Rollback lost content overrides."
     Remove-Item -LiteralPath $baseline -Force
     [IO.File]::WriteAllText($source, "/* padrão v4 */")
     & $script -ProfilePath $profile.Path

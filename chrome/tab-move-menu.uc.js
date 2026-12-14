@@ -72,7 +72,7 @@
   }
 
   if (typeof window === "undefined") {
-    module.exports = { buildTreeTracks, planMove, canMoveTree, canAttach, supports, canMoveFlat };
+    module.exports = { treeRows, buildTreeTracks, planMove, canMoveTree, canAttach, supports, canMoveFlat };
     return;
   }
 
@@ -189,28 +189,34 @@
     return { saved, automatic: colors };
   }
 
-  function treeRows(tree, expanded) {
+  function treeRows(tabs, tree, expanded) {
     if (!tabs.verticalMode || !supports("guides", null, tree)) return [];
     const rows = tabs.visibleTabs.filter(tab => tab.hasAttribute("data-tree-level") &&
       !tab.hasAttribute("data-tree-hidden") && !tab.closing && !tab.pinned);
     const indices = new Map(rows.map((tab, index) => [tab, index]));
-    return rows.map(tab => {
-      const ancestors = tree.getAncestors(tab);
-      return {
-        tab,
-        root: ancestors.at(-1) ?? tab,
-        parent: indices.get(tree.getParent(tab)),
-        ancestors: ancestors.map(node => indices.get(node)),
+    const result = [];
+    for (const tab of rows) {
+      const parentTab = tree.getParent(tab);
+      const parent = indices.get(parentTab);
+      // Reuse the visible parent's path only within this paint. A hidden or
+      // out-of-order parent still needs the browser's complete ancestor list.
+      const previous = result[parent];
+      const path = parentTab && !previous ? tree.getAncestors(tab) : [];
+      result.push({
+        tab, parent,
+        root: previous?.root ?? path.at(-1) ?? tab,
+        ancestors: previous ? [parent, ...previous.ancestors] : path.map(node => indices.get(node)),
         level: expanded ? Number(tab.style.getPropertyValue("--tree-level")) : Math.min(Number(tab.dataset.treeLevel), 2),
-      };
-    });
+      });
+    }
+    return result;
   }
 
   function paintTreeLines() {
     treeFrame = 0;
     tabs.toggleAttribute("textfox-tree-disclosure", canToggle());
     const expanded = tabs.hasAttribute("expanded");
-    const rows = treeRows(browser.TreeTabsService, expanded);
+    const rows = treeRows(tabs, browser.TreeTabsService, expanded);
     const layout = buildTreeTracks(rows);
     const roots = new Set(rows.map(({ root }) => root)
       .filter(root => root.hasAttribute("data-tree-has-children")));

@@ -54,6 +54,20 @@ old_marker=$(find "$profile/chrome/textfox-backups" -name old-marker -type f)
 check grep -qx 'previous package' "$old_marker"
 printf 'PASS %s\n' "$scenario"
 
+scenario="Reinstalling an older package restores its CSS and keeps both overrides"
+previous="$root/previous"
+mkdir -p "$previous/tools"
+cp -R "$repo/chrome" "$repo/user.js" "$repo/tf-install.sh" "$previous/"
+cp "$repo/tools/profile-installer.sh" "$previous/tools/"
+printf '/* previous */\n' > "$previous/chrome/preset.css"
+(repo="$previous"; check install "$profile")
+check grep -Fqx '/* previous */' "$profile/chrome/textfox/preset.css"
+check grep -qx 'my config' "$profile/chrome/textfox/config.css"
+check grep -Fq 'personal about overrides' "$profile/chrome/textfox/content-config.css"
+check install "$profile"
+check cmp "$repo/chrome/preset.css" "$profile/chrome/textfox/preset.css"
+printf 'PASS %s\n' "$scenario"
+
 scenario="Uninstall preserves unrelated files and edited entry points"
 printf '/* custom rule */\n' >> "$profile/chrome/userChrome.css"
 check uninstall "$profile"

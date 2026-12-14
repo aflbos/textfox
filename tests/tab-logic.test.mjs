@@ -5,7 +5,7 @@ import vm from "node:vm";
 import { test } from "node:test";
 
 const require = createRequire(import.meta.url);
-const { buildTreeTracks, planMove, canMoveTree, canAttach, supports, canMoveFlat } = require("../chrome/tab-move-menu.uc.js");
+const { treeRows, buildTreeTracks, planMove, canMoveTree, canAttach, supports, canMoveFlat } = require("../chrome/tab-move-menu.uc.js");
 const { blockPlacement, gridOffset, missingDropMethods, indicatorLine, lineMask, slotBounds } =
   require("../chrome/tab-drop-position.uc.js");
 const supportsTreeDrop = (drag, tree) => missingDropMethods(drag, tree).length === 0;
@@ -116,6 +116,32 @@ test("only the latest favicon request can replace or clear the cached icon", asy
   unload();
   await settle(hd);
   assert.equal(decoration, undefined);
+});
+
+test("guide paths reuse visible parents, recover hidden ancestors and reset on reparent", () => {
+  const [root, parent, tab] = [0, 1, 2].map(treeLevel => ({
+    dataset: {treeLevel}, hasAttribute: key => key === "data-tree-level",
+  }));
+  const tabs = {verticalMode: true, visibleTabs: [root, parent, tab]};
+  const parents = new Map([[tab, parent], [parent, root]]);
+  let calls = 0;
+  const tree = {
+    getParent: node => parents.get(node),
+    getAncestors(node) {
+      calls++;
+      assert.equal(node, tab);
+      return [parent, root];
+    },
+  };
+  assert.deepEqual(treeRows(tabs, tree, false)[2].ancestors, [1, 0]);
+  assert.equal(calls, 0);
+  tabs.visibleTabs = [root, tab];
+  const row = treeRows(tabs, tree, false)[1];
+  assert.deepEqual(row.ancestors, [undefined, 0]);
+  assert.equal(row.root, root);
+  assert.equal(calls, 1);
+  parents.delete(tab);
+  assert.equal(treeRows(tabs, tree, false)[1].root, tab);
 });
 
 test("tree guides join direct children and skip unrelated rows", () => {
