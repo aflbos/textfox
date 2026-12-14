@@ -28,6 +28,8 @@ bash tests/nix-bundle.sh
 node --test tests/nix-profile.test.mjs tests/tab-logic.test.mjs tests/theme-contracts.test.mjs
 python3 tests/waterfox-chrome.py --smoke /path/to/waterfox
 python3 tests/nix-profile-gecko.py /path/to/firefox
+python3 tests/nix-wrapper.py /path/to/wrapped/firefox
+python3 tests/sine-panel.py /path/to/waterfox /path/to/trusted/chrome
 python3 tests/waterfox-benchmark.py /path/to/waterfox
 nix build --impure --no-link --print-build-logs --file tests/home-manager.nix
 nix flake check --no-update-lock-file --print-build-logs
@@ -62,7 +64,7 @@ The flake exposes two delivery mechanisms:
 **NixOS module** (`nix/modules/nixos.nix`):
 - Uses `wrapTextfox` (`nix/pkgs/wrapTextfox.nix`) to wrap the Firefox binary
 - `wrapTextfox` generates a single concatenated `userChrome.css` and `userContent.css` at build time (no `@import`, all CSS inlined), then installs them via an autoconfig script that runs on Firefox startup and copies files from the Nix store to the profile's `chrome/` dir
-- Each bundle carries a SHA-256 header covering its body. AutoConfig checks both destinations, preserves edited files, reserves missing files exclusively and publishes through safe output streams. A pending directory permits retry of an interrupted empty reservation. A nonempty file retires a stale marker. Firefox restarts after successful changes. An unchanged digest skips the rewrite even if the store path changes.
+- Each bundle carries a SHA-256 header covering its body. AutoConfig checks both destinations, preserves edited files, reserves missing files exclusively and publishes through safe output streams. A pending directory permits retry of an interrupted empty reservation. A nonempty file retires a stale marker. Both streams are staged before publication, with best-effort rollback for a failed second publication and a pair marker for retries. Firefox restarts after successful changes. An unchanged digest skips the rewrite even if the store path changes.
 
 All Nix option definitions live in `nix/modules/options.nix` and are shared by both modules. The `textfox.configCss` (read-only) attribute assembles the final CSS string from all structured options.
 

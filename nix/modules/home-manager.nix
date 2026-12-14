@@ -36,13 +36,12 @@ let
           "${chrome}/${file}" = lib.mkIf custom { target = "${chrome}/profile-${file}"; };
           "${chrome}/textfox-entry-${file}" = {
             target = "${chrome}/${file}";
-            text =
-              ''
-                @import url("textfox-${file}");
-              ''
-              + lib.optionalString custom ''
-                @import url("profile-${file}");
-              '';
+            text = ''
+              @import url("textfox-${file}");
+            ''
+            + lib.optionalString custom ''
+              @import url("profile-${file}");
+            '';
           };
         };
     in

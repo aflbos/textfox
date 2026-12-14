@@ -214,7 +214,11 @@ This also covers older textfox installations that placed the full CSS in
 use the manual instructions to combine styles. On subsequent updates, the
 script updates `chrome/textfox/config.css` when it matches the previously
 installed default. It keeps personal edits and archives the previous package
-under `chrome/textfox-backups/`.
+under `chrome/textfox-backups/`. After an abrupt interruption, run the
+installer again on the same machine. It checks the recorded process, recovers
+missing managed files from a marked backup and stops on conflicts. For unknown
+locks, check that no installer is running and review the backup before moving
+the stale lock aside. Avoid simultaneous updates from different machines.
 
 ### Manual
 
@@ -273,6 +277,10 @@ On first installation the wrapper reserves each missing file exclusively
 and publishes its contents through a safe output stream. A retry can finish
 an empty reservation with its matching `.textfox-nix-<filename>.pending`
 directory. Nonempty stylesheets retire stale markers even when the version is unchanged. Unmarked empty files and local edits are preserved.
+Both updates are staged before publication. If the second rename fails,
+AutoConfig attempts to restore the previous managed sheet. A
+`.textfox-nix-pair.pending` directory identifies an interrupted pair for
+reconciliation at startup. A conflict with local edits still stops the update.
 
 On Linux, `nix flake check --no-update-lock-file` builds the wrapped Firefox
 with the NixOS module enabled in a test configuration. Use `nix build .#default`

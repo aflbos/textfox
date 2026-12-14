@@ -4,16 +4,31 @@
 
 | Target | Coverage | Limits |
 | --- | --- | --- |
-| Waterfox on Windows, Gecko 153.9.0, build 20261205165715 | Local full and smoke runs, horizontal and vertical tabs, tree moves, groups, loading and unloading the three scripts | Headless disposable profiles. The tests simulate Sine loading scripts. |
+| Waterfox on Windows, Gecko 153.9.0, build 20261205165715 | Local full and smoke runs, horizontal and vertical tabs, tree moves, groups, loading and unloading the three scripts | Headless disposable profiles. The main suite simulates script loading. The separate Sine 2.3.4.1c panel test uses local Git archives. |
 | Waterfox 6.7.9 on Ubuntu 24.04 x86-64 | CI target pinned by archive SHA-256 in [waterfox-smoke.yml](.github/workflows/waterfox-smoke.yml) | Check the workflow result for the revision you intend to install. |
 | Latest Firefox | CSS installation and generated Nix styles | Waterfox tree and status features require Waterfox. Verify Firefox on its own before claiming version support. |
 | Bash on Linux and macOS | Profile installer CI, including upgrades and rollback | Local Windows checks use Git Bash. |
 | Windows PowerShell and PowerShell 7 | Local Sine installer regression tests in temporary profiles | Verify the Sine panel separately. |
-| Home Manager and NixOS | Linux CI builds against the flake lock and pinned Home Manager input | A wrapped browser launch needs a NixOS host. |
+| Home Manager and NixOS | Linux CI builds against the flake lock and pinned Home Manager input | CI starts the NixOS module’s wrapped Firefox on Linux, verifies the two digests and checks the second launch. |
 
 Read the [API fallback table](readme.md#browser-integration-contracts) after each
 browser upgrade. Record browser build, OS, installation method, theme revision
 and failing scenario in reports. Share only the relevant Textfox diagnostic.
+
+## Distribution recovery and integration checks
+
+Run `python3 tests/sine-panel.py /path/to/waterfox /path/to/trusted/chrome`
+with the Sine loader installed in Waterfox. The second argument supplies only
+the JS and utils directories. Use a checkout containing the historical commit
+`aa2115c` and the candidate HEAD. The test opens real Sine settings in a new
+offline profile, feeds local archives and simulated GitHub timestamps to the
+download layer, and checks installation, upgrade, file contents and script activation.
+It does not exercise GitHub transport or update the user's profile.
+
+The Nix job builds Home Manager profiles and the NixOS wrapper. Run
+`python3 tests/nix-wrapper.py /path/to/wrapped/firefox` to verify actual
+startup, CSS integrity and a repeat launch in a fresh offline profile.
+The AutoConfig tests also simulate interruption between safe-stream renames.
 
 ## Performance
 

@@ -23,10 +23,13 @@ def main():
             ], check=True, timeout=90)
             chrome = profile / "chrome"
             deadline = time.monotonic() + 30
-            while not screenshot.is_file() and time.monotonic() < deadline:
+            # The restart requested by the first installation can consume
+            # the screenshot command. The idempotent launch must render.
+            while not (chrome / "userContent.css").is_file() and time.monotonic() < deadline:
                 time.sleep(0.2)
-            assert screenshot.stat().st_size > 0
-            screenshot.unlink()
+            if run:
+                assert screenshot.is_file() and screenshot.stat().st_size > 0, "Repeat launch did not render"
+            screenshot.unlink(missing_ok=True)
             assert not list(chrome.glob(".textfox-nix-*.pending"))
             timestamps = []
             for name in ("userChrome.css", "userContent.css"):
