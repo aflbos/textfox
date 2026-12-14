@@ -1,6 +1,8 @@
 """Measure repeated tree paints in a disposable Waterfox session."""
 
+import os
 from time import monotonic
+from unittest.mock import patch
 
 from gecko_session import browser_argument, gecko_profile
 from waterfox import ROOT, pinned, trees
@@ -19,7 +21,12 @@ def main():
     # Expose the actual painter only inside this disposable benchmark window.
     hook = "function paintTreeLines()"
     assert script.count(hook) == 1
-    with gecko_profile(args.browser, preferences=prefs, theme_dir=ROOT) as (_, _, execute):
+    # Synthetic drag coordinates must stay on screen. A 768px viewport
+    # scrolls under the pointer before the last target can receive the drop.
+    with (
+        patch.dict(os.environ, MOZ_HEADLESS_HEIGHT="1440"),
+        gecko_profile(args.browser, preferences=prefs, theme_dir=ROOT) as (_, _, execute),
+    ):
         execute(script)
         execute((ROOT / "chrome/tab-drop-position.uc.js").read_text(encoding="utf-8"))
         trees.check_dragged_parent_carries_branch(execute, length=12)
