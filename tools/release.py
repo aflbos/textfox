@@ -17,7 +17,7 @@ def git(*args, data=None):
 
 
 def archive(commit):
-    entries = git("ls-tree", "-rz", commit, "--", "chrome", "nix", "flake.nix", "flake.lock",
+    entries = git("ls-tree", "-rz", commit, "--", "chrome", "misc", "nix", "flake.nix", "flake.lock",
                   "theme.json", "preferences.json", "user.js", "LICENSE", "tf-install.sh",
                   "tf-uninstall.sh", "tools/profile-installer.sh", "tools/install-sine.ps1",
                   "readme.md", "MAINTENANCE.md").rstrip(b"\0").split(b"\0")
@@ -56,7 +56,8 @@ def main():
     with ZipFile(BytesIO(payload)) as package:
         version = json.loads(package.read("textfox/theme.json"))["version"]
         for file in ["chrome/userChrome.css", "chrome/userContent.css", "preferences.json",
-                     "tf-install.sh", "tools/install-sine.ps1", "LICENSE"]:
+                     "tf-install.sh", "tools/install-sine.ps1", "LICENSE", "misc/waterfox-tree-tabs.png",
+                     "misc/vertical-tabs.png", "misc/horizontal-tabs.png"]:
             package.getinfo("textfox/" + file)
     digest = sha256(payload).hexdigest()
     manifest = dict(commit=commit, version=version, sha256=digest, file="textfox.zip")

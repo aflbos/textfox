@@ -5,7 +5,7 @@
 | Target | Coverage | Limits |
 | --- | --- | --- |
 | Waterfox on Windows, Gecko 153.9.0, build 20261205165715 | Local full and smoke runs, horizontal and vertical tabs, tree moves, groups, loading and unloading the three scripts | Headless disposable profiles. The main suite simulates script loading. The separate Sine 2.3.4.1c panel test uses local Git archives. |
-| Waterfox 6.7.9 and 6.7.10 on Ubuntu 24.04 x86-64 | CI target pinned by archive SHA-256 in [waterfox-smoke.yml](.github/workflows/waterfox-smoke.yml) | Check the workflow result for the revision you intend to install. |
+| Waterfox 6.7.9 and 6.7.10 on Ubuntu 24.04 x86-64 | CI target pinned by archive SHA-256 in `.github/workflows/waterfox-smoke.yml` | Check the workflow result for the revision you intend to install. |
 | Firefox and Firefox ESR from locked nixpkgs | Linux CI tests the source theme directly and the NixOS wrapper separately | No Waterfox tree or status features. Check the version printed by the job. |
 | Bash on Linux and macOS | Profile installer CI, including upgrades and rollback | Local Windows checks use Git Bash. |
 | Windows PowerShell and PowerShell 7 | Local Sine installer regression tests in temporary profiles | Verify the Sine panel separately. |
@@ -161,7 +161,7 @@ The automated checks sample specific states and cannot certify the whole UI.
    and logs the commit and ZIP digest. Wait for all jobs to pass.
 4. Build from a clean checkout of the reviewed commit. Use a new output
    directory. The builder reads HEAD, ignoring uncommitted files. It packages
-   the theme, installers, Nix sources, license and guides with LF as stored
+   the theme, installers, Nix sources, license, guides and screenshots with LF as stored
    in Git, fixed ZIP timestamps and permissions from the Git tree. It omits
    development tools, tests and CI. Use the Git checkout for development.
    Compare the manifest and digest with the Waterfox baseline CI candidate.
