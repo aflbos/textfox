@@ -42,7 +42,21 @@ fi
 [[ -d "$chrome" && ! -L "$chrome" ]] || fail "Expected a regular chrome directory: $chrome"
 
 lock="$chrome/.textfox-profile-lock"
-mkdir -- "$lock" 2>/dev/null || fail "Cannot reserve the profile. Check for another installer or a stale lock at $lock"
+# A unique owner directory lets only one contender retire a dead process.
+# Refuse unknown locks and permission errors instead of guessing ownership.
+if ! mkdir -- "$lock" 2>/dev/null; then
+  [[ -d "$lock" && ! -L "$lock" ]] || fail "Invalid profile lock: $lock"
+  owners=("$lock"/owner-*)
+  [[ ${#owners[@]} == 1 && -d ${owners[0]} && ! -L ${owners[0]} &&
+     ${owners[0]##*/} =~ ^owner-([1-9][0-9]{0,8})-[0-9]+$ ]] || fail "Check unknown lock at $lock"
+  pid=${BASH_REMATCH[1]}
+  if reason=$(LC_ALL=C kill -0 "$pid" 2>&1) || [[ $reason != *"No such process"* ]]; then
+    fail "Cannot reserve profile. Check installer PID $pid at $lock"
+  fi
+  rmdir -- "${owners[0]}" && rmdir -- "$lock" && mkdir -- "$lock" || fail "Profile lock changed: $lock"
+fi
+owner="$lock/owner-$$-$RANDOM"
+mkdir -- "$owner"
 
 archive=""
 saved=()
@@ -92,10 +106,13 @@ finish() {
         printf 'Automatic recovery was incomplete. Review files in %s\n' "$archive" >&2
       fi
     fi
+    if (( ! recovery_failed )) && [[ -d "$archive/.in-progress" ]]; then
+      rmdir -- "$archive/.in-progress" || result=1
+    fi
     rmdir -- "$pending" "$previous" "$archive" 2>/dev/null || true
     if [[ -d "$archive" ]]; then printf 'Files saved in %s\n' "$archive"; fi
   fi
-  rmdir -- "$lock" 2>/dev/null || true
+  rmdir -- "$owner" "$lock" 2>/dev/null || true
   return "$result"
 }
 trap finish EXIT
@@ -110,6 +127,50 @@ is_owned_entry_point() {
   local path="$chrome/$1"
   [[ -f "$path" && ! -L "$path" ]] && cmp -s "$path" <(write_entry_point "$1")
 }
+
+backups="$chrome/textfox-backups"
+if path_exists "$backups" && [[ ! -d "$backups" || -L "$backups" ]]; then
+  fail "Expected a regular backup directory: $backups"
+fi
+
+# SIGKILL and power loss bypass EXIT. Only restore missing destinations from
+# a marked transaction. A published package wins over its archived predecessor.
+resume_interrupted() {
+  local run=$1 old="$1/previous" name target
+  [[ ${run##*/} =~ ^[0-9]{8}-[0-9]{6}\.[a-zA-Z0-9]{8}$ &&
+     -d "$run" && ! -L "$run" && -d "$old" && ! -L "$old" &&
+     -d "$run/.in-progress" && ! -L "$run/.in-progress" ]] || fail "Check incomplete backup: $run"
+  if path_exists "$old/textfox"; then
+    [[ -d "$old/textfox" && ! -L "$old/textfox" && -f "$old/textfox/.textfox-managed" &&
+       ! -L "$old/textfox/.textfox-managed" ]] &&
+      grep -Fqx "$marker" "$old/textfox/.textfox-managed" || fail "Check archived package: $run"
+    if ! path_exists "$package"; then
+      move_without_replace "$old/textfox" "$package"
+    elif [[ ! -f "$package/.textfox-managed" || -L "$package" || -L "$package/.textfox-managed" ]] ||
+        ! grep -Fqx "$marker" "$package/.textfox-managed"; then
+      fail "Package conflict during recovery: $run"
+    fi
+  fi
+  for name in userChrome.css userContent.css user.js; do
+    if path_exists "$old/$name"; then
+      [[ -f "$old/$name" && ! -L "$old/$name" ]] || fail "Check archived file: $old/$name"
+      if [[ "$name" == user.js ]]; then
+        [[ -d "$package" && ! -L "$package" && -f "$package/.textfox-user.js" && ! -L "$package/.textfox-user.js" ]] &&
+          cmp -s "$old/$name" "$package/.textfox-user.js" || fail "Unverified preferences in $run"
+      else
+        cmp -s "$old/$name" <(write_entry_point "$name") || fail "Unverified stylesheet in $run"
+      fi
+      target=$(active_path "$name")
+      move_without_replace "$old/$name" "$target" || fail "Recovery conflict: $target. Check $run"
+    fi
+  done
+  rmdir -- "$run/.in-progress"
+  printf 'Recovered interrupted transaction in %s\n' "$run"
+}
+
+for record in "$backups"/*/.in-progress; do
+  if path_exists "$record"; then resume_interrupted "${record%/*}"; fi
+done
 
 managed=false
 if path_exists "$package"; then
@@ -139,15 +200,11 @@ else
   done
 fi
 
-backups="$chrome/textfox-backups"
-if path_exists "$backups" && [[ ! -d "$backups" || -L "$backups" ]]; then
-  fail "Expected a regular backup directory: $backups"
-fi
 mkdir -p -- "$backups"
 archive=$(mktemp -d "$backups/$(date +%Y%m%d-%H%M%S).XXXXXXXX")
 pending="$archive/pending"
 previous="$archive/previous"
-mkdir -- "$pending" "$previous"
+mkdir -- "$pending" "$previous" "$archive/.in-progress"
 
 save_active() {
   local name=$1
@@ -207,10 +264,19 @@ if [[ "$operation" == uninstall ]]; then
 fi
 
 cp -R -- "$repo/chrome" "$pending/textfox"
+[[ -s "$pending/textfox/preset.css" ]] || fail "Missing stylesheet: preset.css"
 printf '%s\n' "$marker" > "$pending/textfox/.textfox-managed"
 cp -- "$pending/textfox/config.css" "$pending/textfox/.textfox-default-config.css"
 if $managed && path_exists "$package/config.css" && ! config_is_unmodified; then
   cp -P -- "$package/config.css" "$pending/textfox/config.css"
+  if ! path_exists "$package/content-config.css"; then
+    printf 'Kept config.css. Copy personal about-page variables into the scoped block in content-config.css.\n'
+  fi
+fi
+[[ -s "$pending/textfox/content-config.css" ]] || fail "Missing stylesheet: content-config.css"
+if $managed && path_exists "$package/content-config.css"; then
+  [[ -f "$package/content-config.css" && ! -L "$package/content-config.css" ]] || fail "Expected regular content-config.css"
+  cp -- "$package/content-config.css" "$pending/textfox/content-config.css"
 fi
 
 for name in userChrome.css userContent.css; do

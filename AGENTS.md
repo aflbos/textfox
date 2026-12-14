@@ -10,8 +10,8 @@ Textfox is a Gecko userChrome CSS theme for TUI enthusiasts. This fork adds Wate
 
 **Nix formatting (CI enforced):**
 ```sh
-nix run nixpkgs#nixfmt-tree        # format all Nix files
-nix run nixpkgs#nixfmt-tree -- --check  # check only (what CI runs)
+nix run --inputs-from . nixpkgs#nixfmt-tree        # format Nix files
+nix run --inputs-from . nixpkgs#nixfmt-tree -- --ci  # check in CI
 ```
 
 **Install/uninstall (manual testing):**
@@ -25,27 +25,30 @@ Run these checks for the paths you change. The browser tests use disposable offl
 ```sh
 bash tests/profile-installer.sh
 bash tests/nix-bundle.sh
-node --test tests/nix-profile.test.mjs
+node --test tests/nix-profile.test.mjs tests/tab-logic.test.mjs tests/theme-contracts.test.mjs
 python3 tests/waterfox-chrome.py --smoke /path/to/waterfox
 python3 tests/nix-profile-gecko.py /path/to/firefox
+python3 tests/waterfox-benchmark.py /path/to/waterfox
+nix build --impure --no-link --print-build-logs --file tests/home-manager.nix
+nix flake check --no-update-lock-file --print-build-logs
 ```
 
-Omit `--smoke` to run the full Waterfox UI suite. Run `./tests/sine-installer.ps1` on Windows in Windows PowerShell or PowerShell 7. See the [GitHub Actions workflows](.github/workflows) for the Nix build checks and browser version used in CI.
+Run Python with assertions enabled. The benchmark prepares up to 500 tabs in batches and reports setup time separately. Omit `--smoke` to run the full Waterfox UI suite. Run `./tests/sine-installer.ps1` on Windows in Windows PowerShell or PowerShell 7. See the [GitHub Actions workflows](.github/workflows) for the Nix build checks and browser version used in CI.
 
 ## Architecture
 
 ### CSS layer
 
-`chrome/userChrome.css` is the entry point — it `@import`s every other CSS file and applies global font/body rules. Load order matters: `defaults.css` must come before `config.css` (user overrides).
+`chrome/userChrome.css` is the entry point — it imports the browser UI stylesheets and applies global font/body rules. Load order matters: `defaults.css` must come before `config.css` (user overrides).
 
-All theming flows through CSS custom properties prefixed `--tf-*`, defined in `chrome/defaults.css`. The checked-in `chrome/config.css` is this fork's preset. Users can edit their installed copy to override those variables. Reference `--tf-*` variables or the browser's theme variables for colors.
+All theming flows through CSS custom properties prefixed `--tf-*`, defined in `chrome/defaults.css`. The checked-in `chrome/config.css` imports this fork's `preset.css` for browser UI. Users can edit their installed copy to override those variables. Reference `--tf-*` variables or the browser's theme variables for colors.
 
 CSS file responsibilities:
 - `defaults.css` — canonical `--tf-*` variable definitions and their defaults
 - `overwrites.css` — Firefox internal style resets
 - `navbar.css`, `urlbar.css`, `sidebar.css`, `tabs.css`, `findbar.css`, `menus.css`, `browser.css` — per-component styles
 - `icons.css` — icon overrides (references SVGs in `chrome/icons/`)
-- `content/newtab.css`, `content/about.css` → loaded into `userContent.css`
+- `content/newtab.css`, `content/about.css` → loaded into `userContent.css` followed by `defaults.css` and `content-config.css`. Keep legacy `config.css` out of this import chain because personal UI selectors may be unscoped.
 
 ### Nix layer
 
@@ -53,13 +56,13 @@ The flake exposes two delivery mechanisms:
 
 **home-manager module** (`nix/modules/home-manager.nix`):
 - Copies `chrome/` directory into the Firefox profile via `home.file`
-- Writes a generated `config.css` (from `textfox.configCss`) into `chrome/config.css`
+- Generates `config.css` and about-scoped `content-config.css` from `textfox.configCss`
 - Injects `user.js` prefs via `programs.firefox.profiles.<name>.extraConfig`
 
 **NixOS module** (`nix/modules/nixos.nix`):
 - Uses `wrapTextfox` (`nix/pkgs/wrapTextfox.nix`) to wrap the Firefox binary
 - `wrapTextfox` generates a single concatenated `userChrome.css` and `userContent.css` at build time (no `@import`, all CSS inlined), then installs them via an autoconfig script that runs on Firefox startup and copies files from the Nix store to the profile's `chrome/` dir
-- Hash-file mechanism detects when the Nix store path changes and restarts Firefox to apply updates
+- Each bundle carries a SHA-256 header covering its body. AutoConfig checks both destinations, preserves edited files, reserves missing files exclusively and publishes through safe output streams. A pending directory permits retry of an interrupted empty reservation. A nonempty file retires a stale marker. Firefox restarts after successful changes. An unchanged digest skips the rewrite even if the store path changes.
 
 All Nix option definitions live in `nix/modules/options.nix` and are shared by both modules. The `textfox.configCss` (read-only) attribute assembles the final CSS string from all structured options.
 
@@ -77,4 +80,4 @@ Adding or renaming a `--tf-*` variable requires changes in three places:
 2. `nix/modules/options.nix` — add a corresponding `mkOption` under `options.textfox.config`
 3. `nix/modules/options.nix` `configCss` string — wire the new option into the generated `:root { }` block
 
-The `configCss` read-only option is what home-manager writes as `config.css` and what `wrapTextfox` appends last. If a variable exists in `defaults.css` but not in `configCss`, Nix users can't configure it and the default will always win over their `textfox.config.*` settings.
+Home Manager and the NixOS bundle insert `configCss` at the respective configuration imports. The wrapper appends extra user CSS last. If a variable exists in `defaults.css` but not in `configCss`, Nix users can't configure it and the default will always win over their `textfox.config.*` settings.

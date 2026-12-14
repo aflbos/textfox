@@ -207,6 +207,8 @@ tab-group {
 /* Restored tabs may have an SVG of the entire page instead of a screenshot.
    Keep the top of that SVG at full width and clip the rest to a 16:9 preview. */
 #tab-preview-panel .tab-preview-thumbnail-container:has(> svg) {
+  /* Let short wireframes shrink below the native 2:1 box. */
+  aspect-ratio: auto !important;
   max-block-size: 148px;
   overflow: hidden;
 

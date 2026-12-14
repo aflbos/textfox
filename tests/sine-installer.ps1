@@ -118,12 +118,16 @@ $cases = [ordered]@{
     Assert-True ([IO.File]::ReadAllText($config) -ceq "/* padrão v2 */") "O padrão novo não foi instalado."
 
     $custom = "/* configuração pessoal */"
+    $contentConfig = Join-Path $profile.Mod "chrome/content-config.css"
+    Assert-True ([IO.File]::Exists($contentConfig)) "Faltou content-config.css."
+    [IO.File]::WriteAllText($contentConfig, "/* personal about overrides */")
     [IO.File]::WriteAllText($config, $custom)
     [IO.File]::WriteAllText($source, "/* padrão v3 */")
     & $script -ProfilePath $profile.Path
     Assert-True ([IO.File]::ReadAllText($config) -ceq $custom) "A atualização substituiu a configuração pessoal."
     Assert-True ([IO.File]::ReadAllText($baseline) -ceq "/* padrão v3 */") "O padrão registrado ficou desatualizado."
 
+    Assert-True ([IO.File]::ReadAllText($contentConfig) -ceq "/* personal about overrides */") "Perdeu content-config.css."
     Remove-Item -LiteralPath $baseline -Force
     [IO.File]::WriteAllText($source, "/* padrão v4 */")
     & $script -ProfilePath $profile.Path
@@ -237,6 +241,65 @@ $cases = [ordered]@{
       }
     }
   }
+  "Atualização e remoção interrompidas recuperam pacote e registro" = {
+    $shell = (Get-Process -Id $PID).Path
+    $copy = New-InstallerCopy "crash-source"
+    $source = [IO.File]::ReadAllText($copy)
+    $publish = '[IO.File]::Replace($replacement, $modsJson, $backup)'
+    $id = "meu-textfox"
+    foreach ($point in "archive", "publish", "registry", "commit", "remove", "removed") {
+      $profile = New-Profile "crash-$point" $original
+      & $installer -ProfilePath $profile.Path -ModId $id
+      $custom = Join-Path $profile.Mods "$id/chrome/config.css"
+      [IO.File]::WriteAllText($custom, "my CSS")
+      $remove = $point -in "remove", "removed"
+      $line = switch ($point) {
+        "publish" { '$newMoved = $true' }
+        "registry" { $publish }
+        "commit" { $publish }
+        "removed" { $publish }
+        default { '$oldMoved = $true' }
+      }
+      $stop = if ($point -eq "registry") { '[IO.File]::Move($modsJson, $backup)' } else { $line }
+      Assert-True ($source.Contains($line)) "Ponto de interrupção ausente: $point"
+      [IO.File]::WriteAllText($copy, $source.Replace($line, "$stop`n    [Environment]::Exit(86)"), [Text.UTF8Encoding]::new($true))
+      $params = @("-ProfilePath", $profile.Path, "-ModId", $id)
+      if ($remove) { $params += "-Uninstall" }
+      & $shell -NoProfile -ExecutionPolicy Bypass -File $copy @params
+      Assert-True ($LASTEXITCODE -eq 86) "A operação não parou em $point"
+      if ($point -eq "registry") {
+        Assert-True (-not [IO.File]::Exists($profile.Manifest)) "O registro deveria estar no backup."
+        $run = [IO.File]::ReadAllText((Join-Path $profile.Backups ".pending-$id")).Split('/')[1]
+        $backup = Join-Path $profile.Backups "$run/mods.json"
+        $saved = [IO.File]::ReadAllBytes($backup)
+        [IO.File]::WriteAllText($backup, '{}')
+        Assert-Throws { & $installer -ProfilePath $profile.Path -ModId $id } 'recuperar mods.json'
+        Assert-True (-not [IO.File]::Exists($profile.Manifest)) "Backup adulterado publicado."
+        [IO.File]::WriteAllBytes($backup, $saved)
+      } else {
+        $latest = [IO.File]::ReadAllText($profile.Manifest).Replace('"value":7', '"value":9')
+        [IO.File]::WriteAllText($profile.Manifest, $latest)
+      }
+      if ($point -eq "publish") {
+        $marker = Join-Path $profile.Mods "$id/.textfox-update"
+        $saved = [IO.File]::ReadAllBytes($marker)
+        [IO.File]::WriteAllText($marker, "other")
+        Assert-Throws { & $installer -ProfilePath $profile.Path -ModId $id } 'pasta ativa'
+        Assert-True ([IO.File]::ReadAllText($marker) -ceq "other") "Pacote substituído foi movido."
+        [IO.File]::WriteAllBytes($marker, $saved)
+      }
+      & $installer -ProfilePath $profile.Path -ModId $id -Uninstall:$remove
+      $data = Get-Manifest $profile
+      $expected = if ($point -eq "registry") { 7 } else { 9 }
+      Assert-True ($data.outro.extra.value -eq $expected) "Dados de outro mod perdidos em $point"
+      if ($remove) {
+        Assert-True ($null -eq $data.$id -and -not [IO.File]::Exists($custom)) "Remoção incompleta: $point"
+      } else {
+        Assert-True ($data.$id.enabled -and [IO.File]::ReadAllText($custom) -ceq "my CSS") "Configuração perdida: $point"
+      }
+      Assert-True (-not [IO.File]::Exists((Join-Path $profile.Backups ".pending-$id"))) "Operação ainda pendente: $point"
+    }
+  }
   "Pasta sem registro e execução concorrente" = {
     $profile = New-Profile "busy" '{}'
     $lock = [IO.File]::Open((Join-Path $profile.Mods ".textfox-sine.lock"), "OpenOrCreate", "ReadWrite", "None")
@@ -307,6 +370,19 @@ $cases = [ordered]@{
     $copy = New-InstallerCopy "incomplete-source"
     $checkout = Split-Path -Parent (Split-Path -Parent $copy)
     $preferences = Join-Path $checkout "preferences.json"
+    foreach ($name in "tab-drop-position.uc.js", "tab-move-menu.uc.js", "pinned-favicons.uc.js", "preset.css") {
+      $file = Join-Path $checkout "chrome/$name"
+      [IO.File]::Move($file, "$file.saved")
+      Assert-Throws { & $copy -ProfilePath $profile.Path } $name
+      [IO.File]::Move("$file.saved", $file)
+    }
+    $manifest = Join-Path $checkout "theme.json"
+    $valid = [IO.File]::ReadAllText($manifest)
+    [IO.File]::WriteAllText($manifest, $valid.Replace('browser.xhtml', 'other.xhtml'))
+    Assert-Throws { & $copy -ProfilePath $profile.Path } 'theme.json'
+    [IO.File]::WriteAllText($manifest, $valid)
+    [IO.File]::WriteAllText($preferences, '{}')
+    Assert-Throws { & $copy -ProfilePath $profile.Path } 'preferences.json'
     Remove-Item -LiteralPath $preferences
     Assert-Throws { & $copy -ProfilePath $profile.Path } 'preferences.json'
     Copy-Item -LiteralPath (Join-Path $repo "preferences.json") -Destination $preferences

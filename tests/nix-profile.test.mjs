@@ -26,6 +26,7 @@ function profileFixture() {
   class File {
     constructor(name) { this.path = name; }
     get leafName() { return path.basename(this.path); }
+    get fileSize() { return files.get(this.path).length; }
     clone() { return new File(this.path); }
     append(name) { this.path = path.join(this.path, name); }
     isDirectory() { return directories.has(this.path); }
@@ -35,7 +36,14 @@ function profileFixture() {
       if (this.isDirectory() || this.isFile()) return false;
       throw Object.assign(new Error("missing file"), { result: absent });
     }
-    create() { directories.add(this.path); }
+    create() {
+      if (directories.has(this.path)) throw new Error("already exists");
+      directories.add(this.path);
+    }
+    remove(recursive) {
+      assert.equal(recursive, false);
+      assert.ok(directories.delete(this.path));
+    }
   }
 
   function inputStream() {
@@ -78,7 +86,13 @@ function profileFixture() {
     }),
     "@mozilla.org/binaryoutputstream;1": () => ({
       setOutputStream(output) { this.output = output; },
-      writeByteArray(bytes) { this.output.bytes = Buffer.from(bytes); },
+      writeByteArray(bytes) {
+        if (this.output.failPartial) {
+          this.output.bytes = Buffer.from(bytes.slice(0, 20));
+          throw new Error("partial write");
+        }
+        this.output.bytes = Buffer.from(bytes);
+      },
     }),
     "@mozilla.org/security/hash;1": () => ({
       initWithString(name) { this.hash = createHash(name); },
@@ -100,6 +114,7 @@ function profileFixture() {
             openSafeFileOutputStream(file) {
               createCompetingFile(file);
               return {
+                failPartial: failWrite === "partial:" + file.leafName,
                 QueryInterface() { return this; },
                 finish() {
                   if (file.leafName === failWrite) throw new Error("disk full");
@@ -185,6 +200,67 @@ test("first installation keeps a stylesheet created between the check and open",
   assert.match(profile.messages.join("\n"), /already exists/);
 });
 
+test("interrupted first writes leave only an empty reservation and retry safely", () => {
+  for (const name of ["userChrome.css", "userContent.css"]) {
+    const profile = profileFixture();
+    const marker = profile.target(".textfox-nix-" + name + ".pending");
+    profile.failOn("partial:" + name);
+    profile.install("v1");
+    assert.match(profile.messages.join("\n"), /partial write/);
+    assert.equal(profile.get(name), "");
+    assert.ok(profile.directories.has(marker));
+    assert.equal(profile.restarts, 0);
+    profile.failOn(undefined);
+    profile.install("v2");
+    assert.match(profile.get("userChrome.css"), /v2/);
+    assert.match(profile.get("userContent.css"), /v2/);
+    assert.ok(!profile.directories.has(marker));
+    assert.equal(profile.restarts, 1);
+  }
+});
+
+test("published or edited CSS retires stale markers even on a no-op or conflict", () => {
+  for (const name of ["userChrome.css", "userContent.css"]) {
+    for (const edit of [false, true]) {
+      const profile = profileFixture();
+      profile.install("v1");
+      const marker = profile.target(".textfox-nix-" + name + ".pending");
+      profile.directories.add(marker); // Crash between finish() and marker removal.
+      if (edit) profile.set(name, "/* local edit */");
+      const before = profile.get(name);
+      profile.install("v1");
+      assert.equal(profile.get(name), before);
+      assert.ok(!profile.directories.has(marker));
+      assert.equal(profile.restarts, 1);
+      profile.set(name, "");
+      profile.install("v2");
+      assert.equal(profile.get(name), "");
+      assert.equal(profile.restarts, 1);
+    }
+  }
+});
+
+test("a reservation never authorizes edited CSS or an unmarked empty file", () => {
+  for (const edited of [true, false]) {
+    const profile = profileFixture();
+    if (edited) {
+      profile.failOn("userChrome.css");
+      profile.install("v1");
+      profile.failOn(undefined);
+    }
+    const original = edited ? "local edits" : "";
+    profile.set("userChrome.css", original);
+    // Both files are reserved before either safe stream is published.
+    const other = profile.get("userContent.css");
+    assert.equal(other, edited ? "" : undefined);
+    assert.equal(profile.directories.has(profile.target(".textfox-nix-userContent.css.pending")), edited);
+    profile.install("v2");
+    assert.equal(profile.get("userChrome.css"), original);
+    assert.equal(profile.get("userContent.css"), other);
+    assert.equal(profile.restarts, 0);
+  }
+});
+
 test("a symlinked chrome directory blocks installation", () => {
   const profile = profileFixture();
   profile.links.add("/profile/chrome");
@@ -228,16 +304,30 @@ test("a dangling stylesheet symlink blocks installation", () => {
   assert.match(profile.messages.join("\n"), /userContent\.css/);
 });
 
-test("retries finish an interrupted update with no ownership marker to repair", () => {
+test("a failed second publication restores the first sheet and retries the pair", () => {
   const profile = profileFixture();
   profile.install("v1");
+  const marker = profile.target(".textfox-nix-pair.pending");
   profile.failOn("userContent.css");
   profile.install("v2");
-  assert.match(profile.get("userChrome.css"), /v2/);
+  assert.ok(profile.directories.has(marker));
+  assert.match(profile.get("userChrome.css"), /v1/);
   assert.match(profile.get("userContent.css"), /v1/);
   assert.equal(profile.restarts, 1);
   profile.failOn(undefined);
   profile.install("v2");
+  assert.ok(!profile.directories.has(marker));
+  assert.match(profile.get("userChrome.css"), /v2/);
   assert.match(profile.get("userContent.css"), /v2/);
   assert.equal(profile.restarts, 2);
+});
+
+test("partial staging of the second stylesheet never publishes the first", () => {
+  const profile = profileFixture();
+  profile.install("v1");
+  profile.failOn("partial:userContent.css");
+  profile.install("v2");
+  assert.match(profile.get("userChrome.css"), /v1/);
+  assert.match(profile.get("userContent.css"), /v1/);
+  assert.equal(profile.restarts, 1);
 });

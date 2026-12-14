@@ -58,11 +58,13 @@ find_firefox() {
 FIREFOX="$(find_firefox)" || { echo "error: firefox not found" >&2; exit 1; }
 
 # --- ensure venv + marionette_driver -------------------------------------
-if [ ! -x "$VENV/bin/python" ]; then
+DRIVER_VERSION=3.8.0
+if [ ! -x "$VENV/bin/python" ] || ! "$VENV/bin/python" -c \
+  'import sys, importlib.metadata as m; sys.exit(m.version("marionette_driver") != sys.argv[1])' "$DRIVER_VERSION" 2>/dev/null; then
   echo "provisioning venv (first run)..." >&2
   mkdir -p "$(dirname "$VENV")"
-  python3 -m venv "$VENV"
-  "$VENV/bin/python" -m pip install -q --upgrade pip marionette_driver >&2
+  [ -x "$VENV/bin/python" ] || python3 -m venv "$VENV"
+  "$VENV/bin/python" -m pip install -q "marionette_driver==$DRIVER_VERSION" >&2
 fi
 
 # --- ephemeral profile ----------------------------------------------------

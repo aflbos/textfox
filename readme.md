@@ -21,7 +21,16 @@ _a firefox theme for the tui enthusiast_
 Use the [Waterfox Sine instructions](#waterfox-sine-mod) for the full fork
 experience or [Installation](#installation) for CSS-only and Nix options.
 
+See the [compatibility matrix, benchmarks and release procedure](MAINTENANCE.md).
+
 ## Waterfox Sine mod
+
+Os scripts do Sine rodam com os privilégios do navegador. Confira a origem e
+a revisão antes de ativar JavaScript. Para investigar incompatibilidades,
+crie a preferência booleana `textfox.diagnostics` em `about:config`, defina
+`true`, reinicie e filtre por `[Textfox]` no Console do navegador. O padrão é
+desligado. As mensagens locais indicam recursos indisponíveis sem registrar
+URLs, títulos, caminhos ou exceções. Redefina a preferência após o teste.
 
 ### Instalação pelo painel do Sine
 
@@ -31,10 +40,10 @@ experience or [Installation](#installation) for CSS-only and Nix options.
 3. Confira se **textfox (Waterfox)** aparece como ativo e reinicie o Waterfox.
 
 Se você instalou **textfox (Waterfox)** antes pelo script, guarde suas alterações
-em `chrome/config.css` dentro da pasta do mod e remova a cópia local pelo Sine
+em `chrome/config.css` e `chrome/content-config.css` dentro da pasta do mod e remova a cópia local pelo Sine
 antes de instalar pelo painel. As duas instalações usam o mesmo identificador.
-Você pode reaplicar suas alterações depois da instalação. Guarde a cópia do
-arquivo, pois as atualizações pelo Sine substituem os arquivos do mod.
+Você pode reaplicar suas alterações depois da instalação. Guarde cópias dos dois
+arquivos, pois as atualizações pelo Sine substituem os arquivos do mod.
 Se houver uma outra entrada **textfox** ativa, desative-a para evitar estilos
 sobrepostos. O Sine baixa a branch `main` do GitHub ao instalar.
 
@@ -52,10 +61,17 @@ em `about:config` e reinicie o Waterfox.
 >   área "tools" da barra lateral (título no lugar com a barra retraída, ícones
 >   distribuídos com ela expandida).
 >   Variáveis novas em `defaults.css`: `--tf-statusbar-margin` e `--tf-statusbar-padding`.
-> - `chrome/config.css`: configuração pessoal, versionada nesta edição. Inclui
->   contorno nas abas e as cores dos contornos vindas do tema ativo.
+> - `chrome/config.css` contém as variáveis pessoais e importa `preset.css`,
+>   que aplica as regras específicas da interface e acompanha o tema ativo.
+>   Mantenha as personalizações da interface em `config.css`. O instalador atualiza
+>   `preset.css` junto com o restante do tema.
+>   O instalador local preserva os dois arquivos pessoais nas atualizações.
+>   Para manter ajustes antigos da nova aba, copie apenas as variáveis desejadas
+>   (fonte, borda, arredondamento e logo) para o bloco `:root` de
+>   `chrome/content-config.css`. O arquivo antigo continua valendo na interface.
+>   Evite importar `config.css` nas páginas de conteúdo.
 > - Cores com o [Adaptive Tab Bar Colour](https://addons.mozilla.org/firefox/addon/adaptive-tab-bar-colour/):
->   a extensão aplica um tema derivado de cada página, e `config.css` usa duas
+>   a extensão aplica um tema derivado de cada página, e `preset.css` usa duas
 >   cores desse tema. Ajuste-as no "Theme builder" da extensão:
 >
 >   | Cor no textfox | Theme builder | Cor do tema |
@@ -147,9 +163,12 @@ em `about:config` e reinicie o Waterfox.
 >
 >   A remoção afeta apenas o mod local. Para voltar ao textfox original,
 >   reative-o no painel do Sine.
-> - Se a primeira instalação parar depois de copiar o pacote, feche o Waterfox
->   e repita o comando para concluir, ou use `-Uninstall` para cancelar.
->   Use o mesmo perfil e o mesmo `-ModId` da primeira tentativa.
+> - Se a instalação, atualização ou remoção for interrompida, feche o Waterfox
+>   e repita o comando com o mesmo perfil e `-ModId`. Para cancelar uma primeira
+>   instalação incompleta, use `-Uninstall`. Preserve o arquivo `.pending-<ModId>`
+>   na pasta de backups até a retomada. O instalador confere os comprovantes,
+>   restaura o pacote anterior se a troca não terminou e lê o registro atual.
+>   Só restaura um `mods.json` ausente se o backup corresponder à operação.
 > - A pasta `chrome\textfox-sine-backups` guarda um diretório por operação, com
 >   o registro anterior em `mods.json` e o pacote substituído em `previous/`,
 >   quando ele existia. Se precisar recuperar uma versão, feche o Waterfox e
@@ -233,6 +252,10 @@ list. Textfox installs in `abc.work/chrome`. The profile's `userChrome`
 and `userContent` styles load after the theme and can be inline CSS or Nix
 file paths.
 
+Both Nix modules apply `textfox.config.icons` to Firefox preferences. Explicit
+Home Manager profile settings take precedence. Use the profile's `userContent`
+or the wrapper's `extraUserContent` for site-specific styles.
+
 Remove `textfox.config.tabs.vertical.enable` from existing configurations.
 Textfox follows the browser's tab orientation. Home Manager users can set
 `programs.firefox.profiles.<name>.settings."sidebar.verticalTabs"` to manage
@@ -245,6 +268,11 @@ conflict in the Browser Console. To migrate a legacy profile, close Firefox,
 review and save the two existing entry files, then move them aside and launch
 the wrapper. Put additional rules in `textfox.extraUserChrome` and
 `textfox.extraUserContent`.
+
+On first installation the wrapper reserves each missing file exclusively
+and publishes its contents through a safe output stream. A retry can finish
+an empty reservation with its matching `.textfox-nix-<filename>.pending`
+directory. Nonempty stylesheets retire stale markers even when the version is unchanged. Unmarked empty files and local edits are preserved.
 
 On Linux, `nix flake check --no-update-lock-file` builds the wrapped Firefox
 with the NixOS module enabled in a test configuration. Use `nix build .#default`
@@ -374,10 +402,13 @@ All configuration options are optional and can be set as this example shows (rea
         };
         displayWindowControls = true;
         displayNavButtons = true;
+        density = "comfortable";
+        animation.duration = "0ms";
+        displayUrlbarIndicators = true;
         displayUrlbarIcons = true;
         displaySidebarTools = false;
         displayTitles = false;
-        newtabLogo = "   __            __  ____          \A   / /____  _  __/ /_/ __/___  _  __\A  / __/ _ \\| |/_/ __/ /_/ __ \\| |/_/\A / /_/  __/>  </ /_/ __/ /_/ />  <  \A \\__/\\___/_/|_|\\__/_/  \\____/_/|_|  ";
+        newtabLogo = "Textfox\nA second line with \"quotes\" and a backslash \\";
         font = {
           family = "Fira Code";
           size = "15px";
@@ -444,38 +475,34 @@ The theme ships with a `defaults.css`. Its values can be overridden in
 `config.css` next to it. In a Bash or manual installation, both files are in
 `<profile>/chrome/textfox/`.
 
+Only the browser UI imports `config.css`. The shipped copy imports `preset.css`.
+For internal pages use the scoped `:root` in [content-config.css](chrome/content-config.css).
+The Bash and local Sine installers keep this separate file across updates.
+When upgrading, copy any personal font, rounding, border width and logo variables
+you want on internal pages into that block. Legacy selectors stay in the browser UI.
+Nix generates both configurations from the same options without the fork preset.
+
 #### Defaults
+
+See the [complete list of CSS defaults](chrome/defaults.css) and the
+[generated Nix options](nix/modules/options.nix). The fork's
+[config.css](chrome/config.css) overrides some of these values. For instance,
+to keep browser indicators visible and disable theme animation, use this
+inside the browser UI document block in your installed configuration.
+
 ```css
 :root {
-  --tf-font-family: "SF Mono", Consolas, monospace; /* Font family of config */
-  --tf-font-size: 14px; /* Font size of config */
-  --tf-density: 1; /* Spacing multiplier */
-  --tf-accent: var(--toolbarbutton-icon-fill); /* Accent color used, eg: color when hovering a container  */
-  --tf-bg: var(--lwt-accent-color, -moz-dialog); /* Background color of all elements, tab colors derive from this */
-  --tf-border: var(--panel-border-color, var(--toolbar-field-background-color)); /* Border color when not hovered */
-  --tf-border-transition: 0.2s ease; /* Smooth color transitions for borders */
-  --tf-border-width: 2px; /* Width of borders */
-  --tf-rounding: 0px; /* Border radius used through out the config */
-  --tf-text-transform: none; /* Text transform to use */
-  /* --tf-display-horizontal-tabs: none; */ /* Optional: hide horizontal tabs when using an extension. */
-  --tf-display-window-controls: none; /* If the window controls should be shown (won't work with sidebery and hidden horizontal tabs), none = hidden, flex = shown */ 
-  --tf-display-nav-buttons: none; /* If the navigation buttons (back, forward) should be shown, none = hidden, flex = shown */
-  --tf-display-urlbar-icons: none; /* Page actions: none = hidden, initial = browser visibility */
-  --tf-display-urlbar-indicators: initial; /* Tracking protection and container indicators */
-  --tf-display-sidebar-tools: flex; /* Sidebar shortcuts: none = hidden, flex = shown */
-  --tf-display-titles: flex; /* If titles (tabs, navbar, main etc.) should be shown, none = hidden, flex = shown */
-  --tf-newtab-logo: "   __            __  ____          \A   / /____  _  __/ /_/ __/___  _  __\A  / __/ _ \\| |/_/ __/ /_/ __ \\| |/_/\A / /_/  __/>  </ /_/ __/ /_/ />  <  \A \\__/\\___/_/|_|\\__/_/  \\____/_/|_|  ";
-  --tf-navbar-margin:
-    var(--textfox-frame-gap)
-    var(--textfox-frame-gap)
-    calc(var(--textfox-frame-gap) + var(--textfox-navbar-gap-adjustment, 0px));
-  --tf-navbar-padding: calc(4px * var(--tf-density));
-  --tf-bookmarks-alignment: center; /* alignment of bookmarks in the bookmarks toolbar (if you have many bookmarks, left is recommended) */
+  --tf-display-urlbar-indicators: initial;
+  --tf-animation-duration: 0ms;
 }
-
 ```
 
 ### Changing the new tab logo
+
+For CSS installations set `--tf-newtab-logo` inside the `:root` block in `content-config.css`.
+
+In Nix, supply plain text with actual line breaks or `\n` in a double-quoted
+string. The module escapes quotes, backslashes and line breaks for CSS.
 
 The new tab logo can be any string you want, to create a string with line breaks
 add a `\A` at every line break, also make sure to break any backslashes, eg. if
@@ -640,11 +667,38 @@ sh tools/firefox-chrome/firefox-live.sh --vanilla nav-bar
 
 ### Test the Waterfox interface
 
+Run `node --test tests/tab-logic.test.mjs tests/theme-contracts.test.mjs`
+to check movement decisions, tree guides, Sine metadata and CSS/Nix options
+without a browser. The Home Manager build also compares the generated variables
+with the public defaults after enabling optional settings.
+
+The full Python suite checks a legacy configuration and fresh horizontal and vertical sessions. Its checks live in
+`tests/waterfox/`, grouped by appearance, layout, Sine, pinned tabs, moves and
+trees. Keep the order of script loading and cleanup when adding scenarios.
+
+#### Browser integration contracts
+
+Each Sine script loads independently. On a Waterfox upgrade, check these
+interfaces in a disposable profile before changing a native command.
+
+| Feature | Waterfox dependencies | Behavior if missing |
+| --- | --- | --- |
+| Tree drops | `TreeTabsDnD.getAttachTarget`, `_placementBetween`, `_isEnabled`, `_getLogicalTab`, `_isDropIntoPinnedArea`, `_previewDropPlacement`, `_dropElementContainsAnyTab`, tree traversal and depth checks | Keep the native tree handlers |
+| Drag preview | `tabDragAndDrop._updateTabStylesOnDrag`, `_animateTabMove`, `_maxTabsPerRow`, `TreeTabsDnD._getMovingSet` and `_isPlacementCandidate` | Skip the unavailable centering, animation or slot adjustment |
+| Sibling movement | `_isEnabled`, `_getLogicalTab`, `_syncSubtreeStripPosition`, `getParent`, `getChildren`, `getRootTabs` and `moveTabSubtree` | Delegate shortcuts to the browser |
+| Make child | Logical tab, subtree synchronization, `getParent`, `getDescendants`, `_getStateForTab`, `_wouldExceedMaxDepth` and `attachTab` | Hide the parent menu |
+| Tree display | `getAncestors`, `getParent`, `toggleCollapsed` and SessionStore custom tab values | Skip missing guides, disclosure handling or manual colors independently |
+| Pinned icons | Private-window detection, tab progress listeners, Places favicon observers and `getMozRemoteImageURL` | Keep native icons |
+
+#### Running the checks
+
 This test uses Python 3.10 or later to load the theme in a temporary offline
 Waterfox profile. It checks toolbar colors with test themes, sidebar expansion,
 tree tabs, reduced motion and the status bar in fullscreen. Pass `--smoke`
 to run the CI subset for tab visibility, compact layouts, toolbar colors, and
 the Sine scripts' load and unload behavior.
+Pull requests run this subset. Pushes to `main`, manual runs and the weekly
+Monday workflow also run the full suite, including the painted favicon checks.
 
 ```powershell
 python tests/waterfox-chrome.py "C:\Program Files\Waterfox\waterfox.exe"

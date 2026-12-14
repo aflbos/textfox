@@ -9,4 +9,5 @@
 
 /* configurations - DO NOT CHANGE ORDER */
 @import url("defaults.css");
-@import url("config.css");
+/* Legacy config.css can contain unrestricted UI selectors. */
+@import url("content-config.css");

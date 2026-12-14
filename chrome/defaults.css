@@ -1,62 +1,66 @@
-:root {
-  --tf-font-family: "SF Mono", Consolas, monospace; /* Font family of config */
-  --tf-font-size: 14px; /* Font size of config */
-  --tf-density: 1; /* Spacing multiplier: .75 compact, 1 standard, 1.25 comfortable. */
-  --tf-accent: var(--toolbarbutton-icon-fill); /* Accent color used, eg: color when hovering a container  */
-  --tf-bg: var(--lwt-accent-color, -moz-dialog); /* Background color of all elements, tab colors derive from this */
-  --tf-menu-background: var(--tf-bg);
-  --tf-menu-text: var(--lwt-text-color, MenuText);
-  --tf-sidebar-background: var(--tf-bg);
-  --tf-sidebar-text: var(--lwt-text-color, CanvasText);
-  --tf-statusbar-background: var(--tf-bg);
-  --tf-statusbar-text: var(--lwt-text-color, CanvasText);
-  --tf-border: var(--panel-border-color, var(--toolbar-field-background-color)); /* Border color when not hovered */
-  --tf-border-transition: 0.2s ease; /* Smooth color transitions for borders */
-  --tf-border-width: 2px; /* Width of borders */
-  --tf-rounding: 0px; /* Border radius used through out the config */
-  --tf-text-transform: none; /* Text transform to use */
-  --tf-display-horizontal-tabs: block; /* Hide with none when using an extension tab bar. */
-  --tf-display-window-controls: none; /* If the window controls should be shown (won't work with sidebery and hidden horizontal tabs), none = hidden, flex = shown */
-  --tf-display-nav-buttons: none; /* If the navigation buttons (back, forward) should be shown, none = hidden, flex = shown */
-  --tf-display-urlbar-icons: none; /* Page actions: none = hidden, initial = browser visibility. */
-  --tf-display-urlbar-indicators: initial; /* Tracking protection and container indicators: initial = browser visibility, none = hidden. */
-  --tf-display-sidebar-tools: flex; /* Sidebar shortcuts: none = hidden, flex = shown. */
-  --tf-display-titles: flex; /* If titles (tabs, navbar, main etc.) should be shown, none = hidden, flex = shown */
-  --tf-newtab-logo: "   __            __  ____          \A   / /____  _  __/ /_/ __/___  _  __\A  / __/ _ \\| |/_/ __/ /_/ __ \\| |/_/\A / /_/  __/>  </ /_/ __/ /_/ />  <  \A \\__/\\___/_/|_|\\__/_/  \\____/_/|_|  ";
-  /* Reserve the part of the centered title that sits above the frame. */
-  --textfox-title-clearance: calc((var(--tf-font-size) - var(--tf-border-width)) / 2);
-  --textfox-frame-gap: max(calc(8px * var(--tf-density)), var(--textfox-title-clearance));
-  --tf-navbar-margin:
-    var(--textfox-frame-gap)
-    var(--textfox-frame-gap)
-    calc(var(--textfox-frame-gap) + var(--textfox-navbar-gap-adjustment, 0px));
-  --tf-navbar-padding: calc(4px * var(--tf-density));
-  --tf-bookmarks-alignment: center; /* alignment of bookmarks in the bookmarks toolbar (if you have many bookmarks, left is recommended) */
-
-  /* Waterfox */
-  --tf-statusbar-margin: max(calc(6px * var(--tf-density)), var(--textfox-title-clearance)) calc(8px * var(--tf-density)) calc(8px * var(--tf-density));
-  --tf-statusbar-padding: calc(4px * var(--tf-density));
-  --tf-animation-duration: 150ms; /* duration of tab, urlbar, status and menu animations */
-}
-
-@media -moz-pref("sidebar.verticalTabs") {
+@-moz-document url-prefix("chrome:"), url-prefix("about:") {
   :root {
-    --tf-display-horizontal-tabs: none;
+    --tf-font-family: "SF Mono", Consolas, monospace; /* Font family of config */
+    --tf-font-size: 14px; /* Font size of config */
+    --tf-density: 1; /* Spacing multiplier: .75 compact, 1 standard, 1.25 comfortable. */
+    --tf-accent: var(--toolbarbutton-icon-fill); /* Accent color used, eg: color when hovering a container  */
+    --tf-bg: var(--lwt-accent-color, -moz-dialog); /* Background color of all elements, tab colors derive from this */
+    --tf-menu-background: var(--tf-bg);
+    --tf-menu-text: var(--lwt-text-color, MenuText);
+    --tf-sidebar-background: var(--tf-bg);
+    --tf-sidebar-text: var(--lwt-text-color, CanvasText);
+    --tf-statusbar-background: var(--tf-bg);
+    --tf-statusbar-text: var(--lwt-text-color, CanvasText);
+    --tf-border: var(--panel-border-color, var(--toolbar-field-background-color)); /* Border color when not hovered */
+    --tf-border-transition: 0.2s ease; /* Smooth color transitions for borders */
+    --tf-border-width: 2px; /* Width of borders */
+    --tf-rounding: 0px; /* Border radius used through out the config */
+    --tf-text-transform: none; /* Text transform to use */
+    --tf-display-horizontal-tabs: block; /* Hide with none when using an extension tab bar. */
+    --tf-display-window-controls: none; /* If the window controls should be shown (won't work with sidebery and hidden horizontal tabs), none = hidden, flex = shown */
+    --tf-display-nav-buttons: none; /* If the navigation buttons (back, forward) should be shown, none = hidden, flex = shown */
+    --tf-display-urlbar-icons: none; /* Page actions: none = hidden, initial = browser visibility. */
+    --tf-display-urlbar-indicators: initial; /* Tracking protection and container indicators: initial = browser visibility, none = hidden. */
+    --tf-display-sidebar-tools: flex; /* Sidebar shortcuts: none = hidden, flex = shown. */
+    --tf-display-titles: flex; /* If titles (tabs, navbar, main etc.) should be shown, none = hidden, flex = shown */
+    --tf-newtab-logo: "   __            __  ____          \A   / /____  _  __/ /_/ __/___  _  __\A  / __/ _ \\| |/_/ __/ /_/ __ \\| |/_/\A / /_/  __/>  </ /_/ __/ /_/ />  <  \A \\__/\\___/_/|_|\\__/_/  \\____/_/|_|  ";
+    /* Reserve the part of the centered title that sits above the frame. */
+    --textfox-title-clearance: calc((var(--tf-font-size) - var(--tf-border-width)) / 2);
+    --textfox-frame-gap: max(calc(8px * var(--tf-density)), var(--textfox-title-clearance));
+    --tf-navbar-margin:
+      var(--textfox-frame-gap)
+      var(--textfox-frame-gap)
+      calc(var(--textfox-frame-gap) + var(--textfox-navbar-gap-adjustment, 0px));
+    --tf-navbar-padding: calc(4px * var(--tf-density));
+    --tf-bookmarks-alignment: center; /* alignment of bookmarks in the bookmarks toolbar (if you have many bookmarks, left is recommended) */
+
+    /* Waterfox */
+    --tf-statusbar-margin: max(calc(6px * var(--tf-density)), var(--textfox-title-clearance)) calc(8px * var(--tf-density)) calc(8px * var(--tf-density));
+    --tf-statusbar-padding: calc(4px * var(--tf-density));
+    --tf-animation-duration: 150ms; /* duration of tab, urlbar, status and menu animations */
   }
 }
 
-@media -moz-pref("browser.nova.enabled") and -moz-pref("sidebar.verticalTabs") {
-  :root {
-    /* Nova adds a sidebar frame edge and inline splitter clearances. The
-       top gap already includes the native window gap, leaving 3px to match. */
-    --textfox-navbar-gap-adjustment: 3px;
+@-moz-document url-prefix("chrome:") {
+  @media -moz-pref("sidebar.verticalTabs") {
+    :root {
+      --tf-display-horizontal-tabs: none;
+    }
   }
-}
 
-:root:where([uidensity="compact"]) {
-  --tf-density: 0.75;
-}
+  @media -moz-pref("browser.nova.enabled") and -moz-pref("sidebar.verticalTabs") {
+    :root {
+      /* Nova adds a sidebar frame edge and inline splitter clearances. The
+         top gap already includes the native window gap, leaving 3px to match. */
+      --textfox-navbar-gap-adjustment: 3px;
+    }
+  }
 
-:root:where([uidensity="touch"]) {
-  --tf-density: 1.25;
+  :root:where([uidensity="compact"]) {
+    --tf-density: 0.75;
+  }
+
+  :root:where([uidensity="touch"]) {
+    --tf-density: 1.25;
+  }
 }

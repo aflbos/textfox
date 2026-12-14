@@ -1,19 +1,36 @@
 (() => {
   "use strict";
 
-  const { PrivateBrowsingUtils } = ChromeUtils.importESModule(
-    "resource://gre/modules/PrivateBrowsingUtils.sys.mjs"
-  );
+  function unavailable() {
+    if (Services.prefs.getBoolPref("textfox.diagnostics", false)) {
+      Services.console.logStringMessage("[Textfox] Pinned favicon APIs unavailable. Keeping native icons.");
+    }
+  }
+
   const browser = window.gBrowser;
-  if (!browser || PrivateBrowsingUtils.isWindowPrivate(window)) return;
+  if (!browser?.tabContainer || typeof browser.addTabsProgressListener !== "function" ||
+      typeof browser.removeTabsProgressListener !== "function" ||
+      typeof browser.getTabForBrowser !== "function") return unavailable();
   const tabs = browser.tabContainer;
   const activeAttribute = "textfox-pinned-favicons-active";
   if (tabs.hasAttribute(activeAttribute)) return;
 
-  const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs");
-  const { getMozRemoteImageURL } = ChromeUtils.importESModule(
-    "moz-src:///toolkit/modules/FaviconUtils.sys.mjs"
-  );
+  let PlacesUtils, getMozRemoteImageURL;
+  try {
+    const { PrivateBrowsingUtils } = ChromeUtils.importESModule(
+      "resource://gre/modules/PrivateBrowsingUtils.sys.mjs"
+    );
+    if (PrivateBrowsingUtils.isWindowPrivate(window)) return;
+    ({ PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs"));
+    ({ getMozRemoteImageURL } = ChromeUtils.importESModule("moz-src:///toolkit/modules/FaviconUtils.sys.mjs"));
+    if (typeof getMozRemoteImageURL !== "function" ||
+        typeof PlacesUtils.favicons?.getFaviconForPage !== "function" ||
+        typeof PlacesUtils.observers?.addListener !== "function" ||
+        typeof PlacesUtils.observers?.removeListener !== "function") return unavailable();
+  } catch {
+    // Without the privacy check or the image decoder, leave native icons untouched.
+    return unavailable();
+  }
   const controller = new AbortController();
   const { signal } = controller;
   const pending = new WeakMap();

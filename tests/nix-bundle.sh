@@ -42,8 +42,10 @@ extra=$(line_number '/* extra chrome */' "$chrome")
 about=$(line_number '@-moz-document url-prefix(about:)' "$content")
 newtab=$(line_number '@-moz-document url("about:home")' "$content")
 config=$(line_number '--tf-font-size: 21px;' "$content")
+scope=$(line_number '@-moz-document url-prefix("about:") {' "$content")
 extra=$(line_number '/* extra content */' "$content")
-(( about < newtab && newtab < config && config < extra ))
+(( about < newtab && newtab < scope && scope < config && config < extra ))
+sed -n "$((config + 1)),${extra}p" "$content" | grep -Fxq '}'
 
 test -f "$fixture/out/icons/book.svg"
 grep -Fq "url(\"file://$fixture/out/icons/book.svg\")" "$chrome"

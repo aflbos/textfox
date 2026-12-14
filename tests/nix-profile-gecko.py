@@ -60,6 +60,39 @@ def check_profile(work, profile, execute):
     check_stylesheets(first)
     print(f"PASS fresh profile with byte-exact CSS (Gecko {result['version']})")
 
+    # Crash after safe-stream finish but before releasing the reservation.
+    marker = chrome / ".textfox-nix-userChrome.css.pending"
+    marker.mkdir()
+    result = install(first)
+    assert not marker.exists() and not result["messages"] and result["restarts"] == 0, result
+    published = chrome / "userChrome.css"
+    published.write_bytes(b"")
+    result = install(second)
+    assert result["restarts"] == 0 and published.read_bytes() == b"", result
+    assert (chrome / "userContent.css").read_bytes() == (first / "userContent.css").read_bytes()
+    published.write_bytes((first / "userChrome.css").read_bytes())
+    print("PASS stale publication marker cannot authorize overwriting a later empty edit")
+
+    # Simulate a crash after reserving an entry but before safe-stream finish.
+    reserved = chrome / "userContent.css"
+    marker = chrome / ".textfox-nix-userContent.css.pending"
+    marker.mkdir()
+    reserved.write_bytes(b"")
+    result = install(first)
+    assert result["restarts"] == 1 and not result["messages"], result
+    assert not marker.exists()
+    check_stylesheets(first)
+    print("PASS interrupted initial write resumes from an empty reservation")
+
+    pair = chrome / ".textfox-nix-pair.pending"
+    pair.mkdir()
+    published.write_bytes((second / "userChrome.css").read_bytes())
+    result = install(second)
+    assert not pair.exists() and result["restarts"] == 1 and not result["messages"], result
+    check_stylesheets(second)
+    print("PASS crash between publications resumes the pair on startup")
+    install(first)
+
     unrelated = chrome / "unrelated.css"
     unrelated.write_bytes(b"/* user custom file */\n")
     result = install(second)

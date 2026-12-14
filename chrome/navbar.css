@@ -17,7 +17,7 @@
 /* configurable navigation buttons */
 #back-button,
 #forward-button {
-  display: var(--tf-display-nav-buttons);
+  display: var(--tf-display-nav-buttons) !important;
 }
 
 #navigator-toolbox {

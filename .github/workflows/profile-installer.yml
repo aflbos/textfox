@@ -2,9 +2,13 @@ name: Test Profile Installer
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'codex/phase-6-validation']
+    tags: ['v*']
   pull_request:
     branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
   profile-installer:
@@ -13,6 +17,6 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Test installation and removal
         run: bash tests/profile-installer.sh

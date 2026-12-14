@@ -2,10 +2,13 @@ name: Test Waterfox Chrome
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'codex/phase-6-validation']
+    tags: ['v*']
   pull_request:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: '17 5 * * 1'
 
 permissions:
   contents: read
@@ -18,7 +21,16 @@ jobs:
       WATERFOX_VERSION: '6.7.9'
       WATERFOX_SHA256: b528cca5e96a2d9676b021277c1cb632f9e10dbfa27e845866278754e0c8c5b6
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Check tab logic and CSS, Nix and Sine contracts
+        run: node --test tests/tab-logic.test.mjs tests/theme-contracts.test.mjs
+      - name: Verify release tag and record source revision
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          test "$GITHUB_REF_NAME" = "v$(node -p "require('./theme.json').version")"
+          git rev-parse HEAD
+          git archive --format=zip --prefix=textfox/ HEAD > "$RUNNER_TEMP/textfox.zip"
+          sha256sum "$RUNNER_TEMP/textfox.zip"
       - name: Download Waterfox
         run: |
           archive="$RUNNER_TEMP/waterfox.tar.bz2"
@@ -32,3 +44,9 @@ jobs:
         run: python3 -u tests/waterfox-chrome.py --smoke "$RUNNER_TEMP/waterfox/waterfox"
       - name: Check profile installation in Gecko
         run: python3 -u tests/nix-profile-gecko.py "$RUNNER_TEMP/waterfox/waterfox"
+      - name: Run the full Waterfox interface suite
+        if: github.event_name != 'pull_request'
+        run: python3 -u tests/waterfox-chrome.py "$RUNNER_TEMP/waterfox/waterfox"
+      - name: Measure repeated tree paints
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: python3 -u tests/waterfox-benchmark.py "$RUNNER_TEMP/waterfox/waterfox"

@@ -1,11 +1,66 @@
 (() => {
   "use strict";
 
+  // Each track uses one bit for each half of the row. Collapsed levels can
+  // share a track, so merge the segments instead of overwriting them.
+  function buildTreeTracks(rows) {
+    const top = 1, bottom = 2;
+    const lastChild = new Map();
+    rows.forEach(({ parent }, index) => {
+      if (parent >= 0 && parent < index) lastChild.set(parent, index);
+    });
+    return rows.map(({ parent, ancestors, level }, index) => {
+      const tracks = [];
+      if (lastChild.has(index)) tracks[level] = bottom;
+      for (const ancestor of ancestors) {
+        if (ancestor < index && index < lastChild.get(ancestor)) {
+          tracks[rows[ancestor].level] |= top | bottom;
+        }
+      }
+      if (lastChild.get(parent) === index) tracks[rows[parent].level] |= top;
+      const anchor = rows[parent]?.level ?? (lastChild.has(index) ? level : null);
+      return { tracks, anchor };
+    });
+  }
+
+  function planMove(peers, element, direction, subtree) {
+    const index = peers.indexOf(element);
+    if (index < 0 || Math.abs(direction) !== 1) return null;
+    const target = index + direction;
+    const neighbor = peers[target];
+    if (!neighbor || neighbor.closing) return null;
+    if (subtree) {
+      if (!neighbor.visible || neighbor.pinned || neighbor.group !== element.group) return null;
+      return { kind: "subtree", element, target };
+    }
+    if (neighbor.parentNode !== element.parentNode) return null;
+    return { kind: direction < 0 ? "before" : "after", element, neighbor };
+  }
+
+  function hasMethods(object, ...names) {
+    return names.every(name => typeof object?.[name] === "function");
+  }
+
+  function canMoveTree(drag, tree) {
+    return hasMethods(drag, "_isEnabled", "_getLogicalTab", "_syncSubtreeStripPosition") &&
+      hasMethods(tree, "getParent", "getChildren", "getRootTabs", "moveTabSubtree");
+  }
+
+  function canAttach(drag, tree) {
+    return hasMethods(drag, "_isEnabled", "_getLogicalTab", "_syncSubtreeStripPosition") &&
+      hasMethods(tree, "getParent", "getDescendants", "_getStateForTab", "_wouldExceedMaxDepth", "attachTab");
+  }
+
+  if (typeof window === "undefined") {
+    module.exports = { buildTreeTracks, planMove, canMoveTree, canAttach };
+    return;
+  }
+
   const browser = window.gBrowser;
   const contextMenu = document.getElementById("tabContextMenu");
   const moveMenu = document.getElementById("context_moveTabOptions");
   const firstNativeMove = document.getElementById("context_moveToStart");
-  if (!browser || !contextMenu || !moveMenu || !firstNativeMove ||
+  if (!browser?.tabContainer || !contextMenu || !moveMenu || !firstNativeMove ||
       document.getElementById("textfox-move-tab-back")) {
     return;
   }
@@ -13,9 +68,22 @@
   const tabs = browser.tabContainer;
   const controller = new AbortController();
   const { signal } = controller;
-  tabs.setAttribute("textfox-tree-disclosure", "");
-  const { ShortcutUtils } = ChromeUtils.importESModule("resource://gre/modules/ShortcutUtils.sys.mjs");
-  const { SessionStore } = ChromeUtils.importESModule("resource:///modules/sessionstore/SessionStore.sys.mjs");
+  function optionalModule(path, name) {
+    try {
+      return ChromeUtils.importESModule(path)[name];
+    } catch {
+      return null;
+    }
+  }
+  const ShortcutUtils = optionalModule("resource://gre/modules/ShortcutUtils.sys.mjs", "ShortcutUtils");
+  const SessionStore = optionalModule("resource:///modules/sessionstore/SessionStore.sys.mjs", "SessionStore");
+  const persistColors = hasMethods(SessionStore, "getCustomTabValue", "setCustomTabValue", "deleteCustomTabValue");
+  if (Services.prefs.getBoolPref("textfox.diagnostics", false)) {
+    if (!persistColors) Services.console.logStringMessage("[Textfox] Tree color persistence unavailable.");
+    if (window.TreeTabsDnD && !canMoveTree(window.TreeTabsDnD, browser.TreeTabsService)) {
+      Services.console.logStringMessage("[Textfox] Tree move APIs unavailable. Using native shortcuts.");
+    }
+  }
   const portuguese = /^pt(?:-|$)/i.test(Services.locale.appLocaleAsBCP47);
   const treeColorKey = "textfox-tree-color";
   const palette = new Map([
@@ -41,9 +109,13 @@
       };
 
   // Waterfox's disclosure button only handles input with the sidebar expanded.
+  function canToggle() {
+    return hasMethods(window.TreeTabsDnD, "_isEnabled") && hasMethods(browser.TreeTabsService, "toggleCollapsed");
+  }
+
   function handleCollapsedDisclosure(event) {
     if (event.button !== 0 || tabs.hasAttribute("expanded") ||
-        !window.TreeTabsDnD?._isEnabled?.(tabs)) return;
+        !canToggle() || !window.TreeTabsDnD._isEnabled(tabs)) return;
     const button = event.target?.closest(".tab-tree-disclosure:not([hidden])");
     const tab = button?.closest(".tabbrowser-tab[data-tree-has-children]");
     if (!tab || tab.closing || tab.pinned) return;
@@ -57,10 +129,11 @@
     tabs.addEventListener(type, handleCollapsedDisclosure, { capture: true, signal });
   }
 
-  let paintedTreeRows = new Set();
+  let paintedTreeRows = new Map();
   let treeFrame = 0;
 
   function getSavedTreeColor(root) {
+    if (!persistColors) return "";
     const color = SessionStore.getCustomTabValue(root, treeColorKey);
     return palette.has(color) ? color : "";
   }
@@ -90,75 +163,65 @@
     return { saved, automatic: colors };
   }
 
+  function treeRows(tree, expanded) {
+    if (!tabs.verticalMode || !hasMethods(tree, "getParent", "getAncestors")) return [];
+    const rows = tabs.visibleTabs.filter(tab => tab.hasAttribute("data-tree-level") &&
+      !tab.hasAttribute("data-tree-hidden") && !tab.closing && !tab.pinned);
+    const indices = new Map(rows.map((tab, index) => [tab, index]));
+    return rows.map(tab => {
+      const ancestors = tree.getAncestors(tab);
+      return {
+        tab,
+        root: ancestors.at(-1) ?? tab,
+        parent: indices.get(tree.getParent(tab)),
+        ancestors: ancestors.map(node => indices.get(node)),
+        level: expanded ? Number(tab.style.getPropertyValue("--tree-level")) : Math.min(Number(tab.dataset.treeLevel), 2),
+      };
+    });
+  }
+
   function paintTreeLines() {
     treeFrame = 0;
+    tabs.toggleAttribute("textfox-tree-disclosure", canToggle());
     const expanded = tabs.hasAttribute("expanded");
-    const tree = browser.TreeTabsService;
-    const rows = !tabs.verticalMode || !tree
-      ? []
-      : tabs.visibleTabs.filter(tab => tab.hasAttribute("data-tree-level") &&
-          !tab.hasAttribute("data-tree-hidden") && !tab.closing && !tab.pinned);
-    const indices = new Map(rows.map((tab, index) => [tab, index]));
-    // A restored, unloaded parent may not have a linkedPanel yet.
-    const parents = rows.map(tab => tree.getParent(tab));
-    const ancestry = rows.map(tab => {
-      const ancestors = tree.getAncestors(tab);
-      return { root: ancestors.at(-1) ?? tab, ancestors: new Set(ancestors) };
-    });
-    const roots = new Set(ancestry.map(({ root }) => root)
+    const rows = treeRows(browser.TreeTabsService, expanded);
+    const layout = buildTreeTracks(rows);
+    const roots = new Set(rows.map(({ root }) => root)
       .filter(root => root.hasAttribute("data-tree-has-children")));
     const colors = assignTreeColors(roots);
-    const lastChildren = new Map();
-    const tracks = rows.map(() => []);
-    const depth = tab => expanded
-      ? Number(tab.style.getPropertyValue("--tree-level"))
-      : Math.min(Number(tab.dataset.treeLevel), 2);
     const offset = level => `calc(var(--textfox-tree-track-start) + ${level} * var(--textfox-tree-track-step))`;
     const ink = "linear-gradient(currentColor 0 0)";
-    for (const [index, tab] of parents.entries()) {
-      const parent = indices.get(tab);
-      if (parent !== undefined && parent < index) lastChildren.set(parent, index);
-    }
-
-    // Each branch starts at its parent's center and ends at the last visible child's center.
-    for (const [parent, last] of lastChildren) {
-      const level = depth(rows[parent]);
-      tracks[parent][level] |= 2;
-      for (let row = parent + 1; row < last; row++) {
-        if (ancestry[row].ancestors.has(rows[parent])) tracks[row][level] |= 3;
-      }
-      tracks[last][level] |= 1;
-    }
-
-    const nextPainted = new Set();
-    for (const [index, tab] of rows.entries()) {
-      const lines = tracks[index].flatMap((track, level) => {
+    const nextPainted = new Map();
+    for (const [index, { tab, root }] of rows.entries()) {
+      const { tracks, anchor } = layout[index];
+      const automatic = colors.automatic.get(root);
+      const color = colors.saved.get(root) || automatic;
+      // Keep all paint inputs, including sparse tracks and root changes.
+      // The cleanup pass removes rows that no longer need any decoration.
+      if (!tracks.length && !color) continue;
+      const state = [expanded, anchor, tracks.join(","), color, Boolean(automatic), tab === root].join("|");
+      nextPainted.set(tab, state);
+      if (paintedTreeRows.get(tab) === state) continue;
+      const lines = tracks.flatMap((track, level) => {
         if (!track) return [];
         const edge = track === 2 ? "bottom" : "top";
         const half = expanded ? "calc(50% + 0.5px)" : "50%";
         const height = track === 3 ? "100%" : half;
         return `${ink} var(--textfox-tree-side) ${offset(level)} ${edge} 0 / 1px ${height} no-repeat`;
       });
-      const parent = parents[index];
-      if (expanded && lines.length && (indices.has(parent) || lastChildren.has(index))) {
-        const anchor = indices.has(parent) ? parent : tab;
-        const start = offset(depth(anchor));
+      if (expanded && lines.length && anchor !== null) {
+        const start = offset(anchor);
         const width = `max(0px, calc(var(--textfox-tree-frame-start) - ${start}))`;
         lines.push(`${ink} var(--textfox-tree-side) ${start} top 50% / ${width} 1px no-repeat`);
       }
-      const { root } = ancestry[index];
-      const automatic = colors.automatic.get(root);
-      const color = colors.saved.get(root) || automatic;
-      if (!lines.length && !color && !paintedTreeRows.has(tab)) continue;
       tab.style.setProperty("--textfox-tree-lines", lines.join(", "));
       tab.toggleAttribute("textfox-tree-line", lines.length > 0);
       if (color) tab.setAttribute("textfox-tree-color", color);
       else tab.removeAttribute("textfox-tree-color");
       tab.toggleAttribute("textfox-tree-color-auto", Boolean(automatic));
       tab.toggleAttribute("textfox-tree-color-root", Boolean(color && tab === root));
-      if (lines.length || color) nextPainted.add(tab);
     }
-    for (const tab of paintedTreeRows) {
+    for (const tab of paintedTreeRows.keys()) {
       if (!nextPainted.has(tab)) clearTreePaint(tab);
     }
     paintedTreeRows = nextPainted;
@@ -192,33 +255,31 @@
 
     const tree = browser.TreeTabsService;
     const treeDrag = window.TreeTabsDnD;
-    if (!tab.pinned && treeDrag?._isEnabled?.(tabs)) {
-      if (typeof treeDrag._syncSubtreeStripPosition !== "function") return null;
+    if (!tab.pinned && treeDrag && !hasMethods(treeDrag, "_isEnabled")) return null;
+    if (!tab.pinned && treeDrag?._isEnabled(tabs)) {
+      if (!canMoveTree(treeDrag, tree)) return null;
       const node = treeDrag._getLogicalTab(tab);
+      if (!node) return null;
       const parent = tree.getParent(node);
       const peers = parent ? tree.getChildren(parent) : tree.getRootTabs(window);
-      const index = peers.indexOf(node);
-      if (index < 0) return null;
-      const neighbor = peers[index + direction];
-      if (!neighbor?.visible || neighbor.closing || neighbor.pinned || neighbor.group !== node.group) {
-        return null;
-      }
-      return () => {
-        tree.moveTabSubtree(node, index + direction);
-        treeDrag._syncSubtreeStripPosition(node);
-      };
+      return planMove(peers, node, direction, true);
     }
 
+    if (!hasMethods(browser, "moveTabsBefore", "moveTabsAfter")) return null;
     const element = tab.splitview || tab;
     const peers = [...new Set(tabs.visibleTabs.filter(other => other.pinned === tab.pinned)
       .map(other => other.splitview || other))];
-    const index = peers.indexOf(element);
-    const neighbor = index >= 0 ? peers[index + direction] : null;
-    if (!neighbor || neighbor.parentNode !== element.parentNode || neighbor.closing) return null;
-    return () => {
-      if (direction < 0) browser.moveTabsBefore([element], neighbor);
-      else browser.moveTabsAfter([element], neighbor);
-    };
+    return planMove(peers, element, direction, false);
+  }
+
+  function applyMove(move) {
+    if (!move) return;
+    const { kind, element, target, neighbor } = move;
+    if (kind === "subtree") {
+      browser.TreeTabsService.moveTabSubtree(element, target);
+      window.TreeTabsDnD._syncSubtreeStripPosition(element);
+    } else if (kind === "before") browser.moveTabsBefore([element], neighbor);
+    else browser.moveTabsAfter([element], neighbor);
   }
 
   function getContextMove(direction) {
@@ -231,12 +292,13 @@
     const tab = context?.contextTab;
     const drag = window.TreeTabsDnD;
     if (!tab?.visible || tab.closing || tab.pinned || context.multiselected ||
-        !drag?._isEnabled?.(tabs) || typeof drag._syncSubtreeStripPosition !== "function") {
+        !canAttach(drag, browser.TreeTabsService) || !drag._isEnabled(tabs)) {
       return [];
     }
 
     const tree = browser.TreeTabsService;
     const child = drag._getLogicalTab(tab);
+    if (!child) return [];
     const currentParent = tree.getParent(child);
     const descendants = new Set(tree.getDescendants(child));
     const state = tree._getStateForTab?.(child)?.state;
@@ -251,26 +313,34 @@
     const backward = direction < 0;
     const item = document.createXULElement("menuitem");
     item.id = backward ? "textfox-move-tab-back" : "textfox-move-tab-forward";
-    item.addEventListener("command", () => getContextMove(direction)?.());
+    item.addEventListener("command", () => applyMove(getContextMove(direction)));
 
     // The browser already dispatches Ctrl+Shift+Page Up/Down to these methods.
     const method = backward ? "moveTabBackward" : "moveTabForward";
     const nativeMove = browser[method];
     let moveSelected;
     if (typeof nativeMove === "function") {
-      moveSelected = () => {
+      moveSelected = function (...args) {
         const tab = browser.selectedTab;
-        if (!tab?.pinned && !window.TreeTabsDnD?._isEnabled?.(tabs)) {
-          return nativeMove.call(browser);
+        // The custom planner only handles single tabs and their subtrees.
+        if (tab?.multiselected) return nativeMove.apply(browser, args);
+        const drag = window.TreeTabsDnD;
+        const supported = tab?.pinned
+          ? hasMethods(browser, "moveTabsBefore", "moveTabsAfter")
+          : canMoveTree(drag, browser.TreeTabsService) && drag._isEnabled(tabs);
+        if (!supported) {
+          return nativeMove.apply(browser, args);
         }
-        return getMove(tab, direction)?.();
+        return applyMove(getMove(tab, direction));
       };
       browser[method] = moveSelected;
 
       const key = document.createXULElement("key");
       key.setAttribute("modifiers", "control,shift");
       key.setAttribute("keycode", backward ? "VK_PAGE_UP" : "VK_PAGE_DOWN");
-      item.setAttribute("acceltext", ShortcutUtils.prettifyShortcut(key));
+      if (hasMethods(ShortcutUtils, "prettifyShortcut")) {
+        item.setAttribute("acceltext", ShortcutUtils.prettifyShortcut(key));
+      }
     }
 
     firstNativeMove.before(item);
@@ -286,16 +356,17 @@
 
   attachPopup.addEventListener("popupshowing", event => {
     if (event.target !== attachPopup) return;
-    const child = window.TreeTabsDnD?._getLogicalTab(window.TabContextMenu?.contextTab);
-    attachPopup.replaceChildren(...getParentChoices().map(parent => {
+    const parents = getParentChoices();
+    const child = parents.length && window.TreeTabsDnD._getLogicalTab(window.TabContextMenu.contextTab);
+    attachPopup.replaceChildren(...parents.map(parent => {
       const item = document.createXULElement("menuitem");
       const title = parent.label;
       item.setAttribute("label", title.length > 80 ? title.slice(0, 79) + "…" : title);
       item.setAttribute("tooltiptext", title);
       item.addEventListener("command", () => {
         const drag = window.TreeTabsDnD;
-        if (drag?._getLogicalTab(window.TabContextMenu?.contextTab) !== child ||
-            !getParentChoices().includes(parent)) return;
+        if (!getParentChoices().includes(parent) ||
+            drag._getLogicalTab(window.TabContextMenu.contextTab) !== child) return;
         if (browser.TreeTabsService.attachTab(child, parent)) drag._syncSubtreeStripPosition(child);
       });
       return item;
@@ -309,11 +380,13 @@
     const context = window.TabContextMenu;
     const tab = context?.contextTab;
     const drag = window.TreeTabsDnD;
-    if (!tab?.visible || tab.closing || tab.pinned || context.multiselected ||
-        !drag?._isEnabled?.(tabs)) return null;
+    if (!persistColors || !tab?.visible || tab.closing || tab.pinned || context.multiselected ||
+        !hasMethods(drag, "_isEnabled", "_getLogicalTab") || !drag._isEnabled(tabs) ||
+        !hasMethods(browser.TreeTabsService, "getAncestors", "getChildren", "getParent")) return null;
 
     const tree = browser.TreeTabsService;
     const node = drag._getLogicalTab(tab);
+    if (!node) return null;
     const root = tree.getAncestors(node).at(-1) ?? node;
     return tree.getChildren(root).length ? root : null;
   }
@@ -379,7 +452,7 @@
     treeObserver.disconnect();
     window.cancelAnimationFrame(treeFrame);
     tabs.removeAttribute("textfox-tree-disclosure");
-    for (const tab of paintedTreeRows) clearTreePaint(tab);
+    for (const tab of paintedTreeRows.keys()) clearTreePaint(tab);
     paintedTreeRows.clear();
     for (const { item, method, nativeMove, moveSelected } of items) {
       if (moveSelected && browser[method] === moveSelected) browser[method] = nativeMove;

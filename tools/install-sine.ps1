@@ -100,11 +100,89 @@ $dest = Join-Path $modsDir $ModId
 $lockPath = Join-Path $modsDir ".textfox-sine.lock"
 $backups = Join-Path $chromeDir "textfox-sine-backups"
 $receipt = ".textfox-first-install"
+$journal = Join-Path $backups ".pending-$ModId"
+
+function Assert-TextfoxPackage([string]$Directory) {
+  Assert-RegularPath $Directory -Directory
+  $manifest = Join-Path $Directory "theme.json"
+  Assert-RegularPath $manifest
+  if (-not [IO.File]::Exists($manifest)) {
+    throw "Não foi possível confirmar a identidade de '$ModId': falta $manifest."
+  }
+  $installed = Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json
+  if ($installed.id -isnot [string] -or $installed.id -cne $packageId) {
+    throw "O pacote em $Directory pertence a outro mod."
+  }
+}
+
+function Get-RegistryDigest([byte[]]$Bytes) {
+  $hash = [Security.Cryptography.SHA256]::Create()
+  try { return [BitConverter]::ToString($hash.ComputeHash($Bytes)).Replace("-", "") }
+  finally { $hash.Dispose() }
+}
+
+function Resume-Publication {
+  Assert-RegularPath $journal
+  if (-not [IO.File]::Exists($journal)) { return }
+  $record = [IO.File]::ReadAllText($journal)
+  if ($record -notmatch "\A$ModId/([0-9]{8}-[0-9]{6}-[0-9]{3}-[a-f0-9]{32})/([A-F0-9]{64})\z") {
+    throw "Registro de operação inválido: $journal"
+  }
+  $runId = $Matches[1]
+  $digest = $Matches[2]
+  $run = Join-Path $backups $runId
+  Assert-RegularPath $run -Directory
+  $replacement = Join-Path $run "mods.new.json"
+  $backup = Join-Path $run "mods.json"
+  $previous = Join-Path $run "previous"
+  Assert-RegularPath $replacement
+  Assert-RegularPath $backup
+  Assert-RegularPath $previous -Directory
+
+  # File.Replace consumes mods.new.json on commit. Never replay the old registry
+  # over an existing one, even if another mod changed between attempts.
+  if ([IO.File]::Exists($replacement)) {
+    if (-not [IO.File]::Exists($modsJson)) {
+      if (-not [IO.File]::Exists($backup) -or (Get-RegistryDigest ([IO.File]::ReadAllBytes($backup))) -cne $digest) {
+        throw "Não foi possível recuperar mods.json com segurança. Confira $run."
+      }
+      [IO.File]::Move($backup, $modsJson)
+    }
+    if ([IO.Directory]::Exists($previous)) {
+      Assert-TextfoxPackage $previous
+      $current = Read-Registry ($utf8.GetString([IO.File]::ReadAllBytes($modsJson)).TrimStart([char]0xfeff))
+      Assert-LocalEntry $current.PSObject.Properties[$ModId]
+      if ([IO.Directory]::Exists($dest)) {
+        $marker = Join-Path $dest ".textfox-update"
+        Assert-RegularPath $marker
+        if (-not [IO.File]::Exists($marker) -or [IO.File]::ReadAllText($marker) -cne $record) {
+          throw "A pasta ativa não pertence à atualização pendente. Confira $run."
+        }
+        Assert-TextfoxPackage $dest
+        [IO.Directory]::Move($dest, (Join-Path $run "staged"))
+      }
+      [IO.Directory]::Move($previous, $dest)
+      Write-Host "Pacote anterior restaurado após interrupção. Backup: $run"
+    }
+  } elseif (-not [IO.File]::Exists($backup) -or -not [IO.File]::Exists($modsJson)) {
+    throw "Operação pendente sem registro verificável. Confira $run."
+  }
+  [IO.File]::Move($journal, (Join-Path $run "finished"))
+}
+
+function Assert-LocalEntry($Entry) {
+  if (-not $Entry -or $Entry.Value.id -ne $ModId -or $Entry.Value.homepage -ne "" -or
+      $Entry.Value.style.chrome -ne "chrome/userChrome.css" -or
+      $Entry.Value.style.content -ne "chrome/userContent.css") {
+    throw "O identificador '$ModId' está ausente ou pertence a outro mod no registro do Sine."
+  }
+}
 
 Assert-RegularPath $chromeDir -Directory
 Assert-RegularPath $modsDir -Directory
 Assert-RegularPath $modsJson
-if (-not (Test-Path -LiteralPath $modsJson -PathType Leaf)) {
+Assert-RegularPath $backups -Directory
+if (-not [IO.File]::Exists($modsJson) -and -not [IO.File]::Exists($journal)) {
   throw "Sine não encontrado: $modsJson não existe."
 }
 
@@ -116,20 +194,13 @@ try {
 }
 
 try {
+  Assert-RegularPath $dest -Directory
+  Resume-Publication
   $before = [IO.File]::ReadAllBytes($modsJson)
   $raw = $utf8.GetString($before).TrimStart([char]0xfeff)
   $mods = Read-Registry $raw
   $existing = $mods.PSObject.Properties[$ModId]
-  if ($existing -and (
-      $existing.Value.id -ne $ModId -or
-      $existing.Value.homepage -ne "" -or
-      $existing.Value.style.chrome -ne "chrome/userChrome.css" -or
-      $existing.Value.style.content -ne "chrome/userContent.css"
-    )) {
-    throw "O identificador '$ModId' pertence a outro mod no registro do Sine."
-  }
-  Assert-RegularPath $dest -Directory
-  Assert-RegularPath $backups -Directory
+  if ($existing) { Assert-LocalEntry $existing }
   $hasPackage = Test-Path -LiteralPath $dest -PathType Container
   if (-not $existing -and $hasPackage) {
     # A first install moves the package before File.Replace consumes mods.new.json.
@@ -151,15 +222,7 @@ try {
   if ($existing -or $hasPackage) {
     # ModId identifies the registry slot. The shipped manifest keeps the
     # package identity even when an older installation used a custom ModId.
-    $manifest = Join-Path $dest "theme.json"
-    Assert-RegularPath $manifest
-    if (-not [IO.File]::Exists($manifest)) {
-      throw "Não foi possível confirmar a identidade de '$ModId': falta $manifest."
-    }
-    $installed = Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($installed.id -isnot [string] -or $installed.id -cne $packageId) {
-      throw "O pacote em $dest pertence a outro mod."
-    }
+    Assert-TextfoxPackage $dest
   }
   if (-not $existing -and $hasPackage) {
     # Return the unpublished package to its own backup. Never replay a stale registry.
@@ -214,20 +277,29 @@ try {
   $previous = Join-Path $run "previous"
   $replacement = Join-Path $run "mods.new.json"
   $backup = Join-Path $run "mods.json"
+  $record = "$ModId/$runId/$(Get-RegistryDigest $before)"
 
   # Prepare the complete package and registry before moving anything active.
   [IO.Directory]::CreateDirectory($run) | Out-Null
   if (-not $Uninstall) {
     [IO.Directory]::CreateDirectory($staged) | Out-Null
     Copy-Item -LiteralPath (Join-Path $repo "chrome") -Destination (Join-Path $staged "chrome") -Recurse
+    if (-not [IO.File]::Exists((Join-Path $staged "chrome/content-config.css"))) {
+      throw "Arquivo ausente: chrome/content-config.css"
+    }
     $stagedConfig = Join-Path $staged "chrome/config.css"
     $configBaseline = ".textfox-default-config.css"
     Copy-Item -LiteralPath $stagedConfig -Destination (Join-Path $staged $configBaseline)
     if ($hasPackage) {
       $installedChrome = Join-Path $dest "chrome"
+      Assert-RegularPath $installedChrome -Directory
+      $contentConfig = Join-Path $installedChrome "content-config.css"
+      Assert-RegularPath $contentConfig
+      if ([IO.File]::Exists($contentConfig)) {
+        Copy-Item -LiteralPath $contentConfig -Destination (Join-Path $staged "chrome/content-config.css") -Force
+      }
       $installedConfig = Join-Path $installedChrome "config.css"
       $installedBaseline = Join-Path $dest $configBaseline
-      Assert-RegularPath $installedChrome -Directory
       Assert-RegularPath $installedConfig
       Assert-RegularPath $installedBaseline
       # Without a recorded default, keep the legacy copy as a user override.
@@ -237,6 +309,9 @@ try {
             (Get-FileHash -LiteralPath $installedBaseline).Hash
         )) {
         Copy-Item -LiteralPath $installedConfig -Destination $stagedConfig -Force
+        if (-not [IO.File]::Exists($contentConfig)) {
+          Write-Host "config.css preservado. Copie as variáveis pessoais das páginas about: para o bloco em content-config.css."
+        }
       }
     }
     foreach ($name in "theme.json", $theme.preferences, "user.js", "LICENSE") {
@@ -244,17 +319,41 @@ try {
     }
     if (-not $existing) {
       [IO.File]::WriteAllText((Join-Path $staged $receipt), "$ModId/$runId", $utf8)
+    } else {
+      [IO.File]::WriteAllText((Join-Path $staged ".textfox-update"), $record, $utf8)
     }
-    foreach ($file in $theme.style.chrome, $theme.style.content, "chrome/tab-drop-position.uc.js") {
-      if (-not (Test-Path -LiteralPath (Join-Path $staged $file) -PathType Leaf)) {
+    $scripts = @($theme.scripts.chrome.PSObject.Properties)
+    foreach ($required in "tab-drop-position.uc.js", "tab-move-menu.uc.js", "pinned-favicons.uc.js") {
+      if ($required -cnotin $scripts.Name) { throw "Script ausente no theme.json: $required" }
+    }
+    $files = @($theme.style.chrome, $theme.style.content, $theme.preferences, "chrome/preset.css")
+    foreach ($script in $scripts) {
+      $include = $script.Value.include
+      if ($script.Name -cnotmatch '\A[a-zA-Z0-9_-]+\.uc\.js\z' -or $include -isnot [array] -or
+          $include.Count -ne 1 -or $include[0] -cne "chrome://browser/content/browser.xhtml") {
+        throw "Script inválido no theme.json: $($script.Name)"
+      }
+      $files += "chrome/$($script.Name)"
+    }
+    foreach ($file in $files) {
+      $path = Join-Path $staged $file
+      Assert-RegularPath $path
+      if (-not [IO.File]::Exists($path) -or (Get-Item -LiteralPath $path).Length -eq 0) {
         throw "O pacote preparado está incompleto. Arquivo ausente: $file"
       }
+    }
+    $preferences = [IO.File]::ReadAllText((Join-Path $staged $theme.preferences), $utf8)
+    if ($preferences -notmatch '^\s*\[' -or -not (ConvertFrom-Json -InputObject $preferences)) {
+      throw "preferences.json precisa conter uma lista de preferências."
     }
   }
   [IO.File]::WriteAllText($replacement, (ConvertTo-Json -InputObject $mods -Depth 100 -Compress -WarningAction Stop), $utf8)
 
   $oldMoved = $false
   $newMoved = $false
+  $prepared = Join-Path $run "prepared"
+  [IO.File]::WriteAllText($prepared, $record, $utf8)
+  [IO.File]::Move($prepared, $journal)
   try {
     if ($hasPackage) {
       [IO.Directory]::Move($dest, $previous)
@@ -290,8 +389,10 @@ try {
     if ($recoveryErrors.Count) {
       throw "A operação falhou e a restauração automática também. Confira os arquivos em $run. Falha: $($failure.Exception.Message). Restauração: $($recoveryErrors -join '. ')"
     }
+    [IO.File]::Move($journal, (Join-Path $run "finished"))
     throw $failure
   }
+  [IO.File]::Move($journal, (Join-Path $run "finished"))
 
   foreach ($id in $disabledMods) { Write-Host "Mod original desabilitado: $id" }
   if ($Uninstall) {

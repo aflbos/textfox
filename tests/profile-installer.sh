@@ -38,13 +38,17 @@ check grep -qx 'my preferences' "$profile/user.js"
 check grep -Fqx '@import url("textfox/userChrome.css");' "$profile/chrome/userChrome.css"
 check grep -Fqx '@import url("textfox/userContent.css");' "$profile/chrome/userContent.css"
 check test -f "$profile/chrome/textfox/icons/tab.svg"
+check test -s "$profile/chrome/textfox/preset.css"
+check test -s "$profile/chrome/textfox/content-config.css"
 printf 'PASS %s\n' "$scenario"
 
 scenario="Update preserves custom configuration and archives the old package"
 printf 'my config\n' > "$profile/chrome/textfox/config.css"
+printf '/* personal about overrides */\n' >> "$profile/chrome/textfox/content-config.css"
 printf 'previous package\n' > "$profile/chrome/textfox/old-marker"
 check install "$profile"
 check grep -qx 'my config' "$profile/chrome/textfox/config.css"
+check grep -Fq 'personal about overrides' "$profile/chrome/textfox/content-config.css"
 check test ! -e "$profile/chrome/textfox/old-marker"
 old_marker=$(find "$profile/chrome/textfox-backups" -name old-marker -type f)
 check grep -qx 'previous package' "$old_marker"
@@ -125,7 +129,7 @@ fi
 if [[ -n "${INTERRUPT_FROM:-}" && "$source" == "$INTERRUPT_FROM" && ! -e "$FAIL_MARKER" ]]; then
   "$REAL_MV" "$@" || exit $?
   printf 'interrupted\n' > "$FAIL_MARKER"
-  kill -TERM "$PPID"
+  kill -"${INTERRUPT_SIGNAL:-TERM}" "$PPID"
   exit 0
 fi
 if [[ "$target" == "${FAIL_TARGET:-}" && ! -e "$FAIL_MARKER" ]]; then
@@ -159,6 +163,31 @@ fi
 check test -f "$root/interrupted-marker"
 check grep -qx 'previous package' "$profile/chrome/textfox/old-marker"
 check test ! -e "$profile/chrome/.textfox-profile-lock"
+printf 'PASS %s\n' "$scenario"
+
+scenario="SIGKILL after moving the package recovers edits on retry"
+profile="$root/abrupt"
+mkdir -p "$profile"
+check install "$profile"
+printf 'personal edit\n' > "$profile/chrome/textfox/config.css"
+if REAL_MV="$(command -v mv)" INTERRUPT_FROM="$profile/chrome/textfox" INTERRUPT_SIGNAL=KILL \
+    FAIL_MARKER="$root/killed" PATH="$mock_bin:$PATH" install "$profile"; then
+  printf 'Unexpected success despite SIGKILL\n' >&2
+  exit 1
+fi
+check test -f "$root/killed"
+check test ! -e "$profile/chrome/textfox"
+check install "$profile"
+check grep -qx 'personal edit' "$profile/chrome/textfox/config.css"
+check test ! -e "$profile/chrome/.textfox-profile-lock"
+printf 'PASS %s\n' "$scenario"
+
+scenario="Live installer lock is preserved"
+lock="$profile/chrome/.textfox-profile-lock"
+mkdir -p "$lock/owner-$$-123"
+if install "$profile" 2>/dev/null; then exit 1; fi
+check test -d "$lock/owner-$$-123"
+rmdir "$lock/owner-$$-123" "$lock"
 printf 'PASS %s\n' "$scenario"
 
 scenario="An entry point preset without a managed package stays unowned"
