@@ -45,9 +45,13 @@ jobs:
           python3 -u tests/nix-profile-gecko.py "$firefox/bin/firefox"
       - name: Test Firefox ESR compatibility
         run: |
-          esr=$(nix build --inputs-from . --no-link --print-out-paths nixpkgs#firefox-esr)
-          python3 -u tests/browser-accessibility.py "$esr/bin/firefox"
-          python3 -u tests/nix-profile-gecko.py "$esr/bin/firefox"
+          nix build --inputs-from . --out-link "$RUNNER_TEMP/esr" nixpkgs#firefox-esr
+          ls -l "$RUNNER_TEMP/esr/bin/"
+          browser="$RUNNER_TEMP/esr/bin/firefox-esr"
+          if [[ ! -x "$browser" ]]; then browser="$RUNNER_TEMP/esr/bin/firefox"; fi
+          test -x "$browser"
+          python3 -u tests/browser-accessibility.py "$browser"
+          python3 -u tests/nix-profile-gecko.py "$browser"
       - name: Build the stylesheet package
         run: nix build --no-link --no-update-lock-file --print-build-logs .#default
       - name: Check Nix formatting with nixfmt
