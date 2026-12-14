@@ -1,16 +1,17 @@
 (() => {
   "use strict";
 
-  function unavailable() {
+  function unavailable(reason) {
     if (Services.prefs.getBoolPref("textfox.diagnostics", false)) {
-      Services.console.logStringMessage("[Textfox] Pinned favicon APIs unavailable. Keeping native icons.");
+      Services.console.logStringMessage("[Textfox] Pinned favicons missing " + reason + ". Keeping native icons.");
     }
   }
 
   const browser = window.gBrowser;
-  if (!browser?.tabContainer || typeof browser.addTabsProgressListener !== "function" ||
-      typeof browser.removeTabsProgressListener !== "function" ||
-      typeof browser.getTabForBrowser !== "function") return unavailable();
+  if (!browser?.tabContainer) return unavailable("tabContainer");
+  for (const method of ["addTabsProgressListener", "removeTabsProgressListener", "getTabForBrowser"]) {
+    if (typeof browser[method] !== "function") return unavailable(method);
+  }
   const tabs = browser.tabContainer;
   const activeAttribute = "textfox-pinned-favicons-active";
   if (tabs.hasAttribute(activeAttribute)) return;
@@ -23,13 +24,14 @@
     if (PrivateBrowsingUtils.isWindowPrivate(window)) return;
     ({ PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs"));
     ({ getMozRemoteImageURL } = ChromeUtils.importESModule("moz-src:///toolkit/modules/FaviconUtils.sys.mjs"));
-    if (typeof getMozRemoteImageURL !== "function" ||
-        typeof PlacesUtils.favicons?.getFaviconForPage !== "function" ||
-        typeof PlacesUtils.observers?.addListener !== "function" ||
-        typeof PlacesUtils.observers?.removeListener !== "function") return unavailable();
+    if (typeof getMozRemoteImageURL !== "function") return unavailable("getMozRemoteImageURL");
+    if (typeof PlacesUtils.favicons?.getFaviconForPage !== "function") return unavailable("getFaviconForPage");
+    for (const method of ["addListener", "removeListener"]) {
+      if (typeof PlacesUtils.observers?.[method] !== "function") return unavailable("Places observers." + method);
+    }
   } catch {
     // Without the privacy check or the image decoder, leave native icons untouched.
-    return unavailable();
+    return unavailable("privacy or favicon module");
   }
   const controller = new AbortController();
   const { signal } = controller;

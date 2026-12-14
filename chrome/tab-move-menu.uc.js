@@ -41,13 +41,14 @@
     return names.every(name => typeof object?.[name] === "function");
   }
 
+  const dragMethods = ["_isEnabled", "_getLogicalTab", "_syncSubtreeStripPosition"];
+  const moveMethods = ["getParent", "getChildren", "getRootTabs", "moveTabSubtree"];
   function canMoveTree(drag, tree) {
-    return hasMethods(drag, "_isEnabled", "_getLogicalTab", "_syncSubtreeStripPosition") &&
-      hasMethods(tree, "getParent", "getChildren", "getRootTabs", "moveTabSubtree");
+    return hasMethods(drag, ...dragMethods) && hasMethods(tree, ...moveMethods);
   }
 
   function canAttach(drag, tree) {
-    return hasMethods(drag, "_isEnabled", "_getLogicalTab", "_syncSubtreeStripPosition") &&
+    return hasMethods(drag, ...dragMethods) &&
       hasMethods(tree, "getParent", "getDescendants", "_getStateForTab", "_wouldExceedMaxDepth", "attachTab");
   }
 
@@ -77,11 +78,18 @@
   }
   const ShortcutUtils = optionalModule("resource://gre/modules/ShortcutUtils.sys.mjs", "ShortcutUtils");
   const SessionStore = optionalModule("resource:///modules/sessionstore/SessionStore.sys.mjs", "SessionStore");
-  const persistColors = hasMethods(SessionStore, "getCustomTabValue", "setCustomTabValue", "deleteCustomTabValue");
+  const colorMethods = ["getCustomTabValue", "setCustomTabValue", "deleteCustomTabValue"];
+  const persistColors = hasMethods(SessionStore, ...colorMethods);
   if (Services.prefs.getBoolPref("textfox.diagnostics", false)) {
-    if (!persistColors) Services.console.logStringMessage("[Textfox] Tree color persistence unavailable.");
+    if (!persistColors) {
+      const missing = colorMethods.filter(key => typeof SessionStore?.[key] !== "function");
+      Services.console.logStringMessage("[Textfox] Tree color persistence missing " + missing.join(", ") + ".");
+    }
     if (window.TreeTabsDnD && !canMoveTree(window.TreeTabsDnD, browser.TreeTabsService)) {
-      Services.console.logStringMessage("[Textfox] Tree move APIs unavailable. Using native shortcuts.");
+      const missing = dragMethods.filter(key => typeof window.TreeTabsDnD[key] !== "function")
+        .concat(moveMethods.filter(key => typeof browser.TreeTabsService?.[key] !== "function"));
+      Services.console.logStringMessage("[Textfox] Tree move missing " + missing.join(", ") +
+        ". Using native shortcuts.");
     }
   }
   const portuguese = /^pt(?:-|$)/i.test(Services.locale.appLocaleAsBCP47);

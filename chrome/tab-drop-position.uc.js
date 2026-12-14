@@ -136,7 +136,11 @@
         typeof dragAndDrop?.getDropEffectForTabDrag !== "function") {
       restoreTreeHandlers();
       if (!warned && current && Services.prefs.getBoolPref("textfox.diagnostics", false)) {
-        Services.console.logStringMessage("[Textfox] Tree drop APIs unavailable. Using native drag handlers.");
+        const missing = treeDragMethods.filter(key => typeof current[key] !== "function")
+          .concat(treeMethods.filter(key => typeof window.gBrowser.TreeTabsService?.[key] !== "function"));
+        if (typeof dragAndDrop?.getDropEffectForTabDrag !== "function") missing.push("getDropEffectForTabDrag");
+        Services.console.logStringMessage("[Textfox] Tree drop missing " + missing.join(", ") +
+          ". Using native drag handlers.");
         warned = true;
       }
       return;

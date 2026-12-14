@@ -703,6 +703,10 @@ interfaces in a disposable profile before changing a native command.
 
 #### Running the checks
 
+See the [benchmark guide](MAINTENANCE.md#performance) for the native/CSS/script
+comparison, multi-window memory runs, JSON reports and CI history.
+
+
 This test uses Python 3.10 or later to load the theme in a temporary offline
 Waterfox profile. It checks toolbar colors with test themes, sidebar expansion,
 tree tabs, reduced motion and the status bar in fullscreen. Pass `--smoke`

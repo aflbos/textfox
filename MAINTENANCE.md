@@ -32,26 +32,53 @@ The AutoConfig tests also simulate interruption between safe-stream renames.
 
 ## Performance
 
-Run `python3 tests/waterfox-benchmark.py /path/to/waterfox` on an idle machine.
-The weekly and manually dispatched Waterfox jobs also run this command.
-Run Python with assertions enabled. Preparation uses batches of 25 tabs with a
-30-second command timeout and a session budget of 240 seconds checked between
-batches. The log reports setup time for each increment separately.
-Separate profiles use roots with four children and chains up to eleven levels below the root. The script opens lazy blank tabs,
-warms up five times and measures 40 synchronous calls per size. It checks that
-all rows have guides and repeated paints produce zero tracked DOM mutations.
-Painter timings exclude browser startup, layout, rasterization and tab creation.
-Deep profiles also time 20 collapse/expand pairs including synchronous layout.
-A separate session drags a parent with eleven descendants, times 40 dragover
-events including layout and verifies the order and parent of every moved row.
-Drop and favicon scenario times include automation overhead and polling.
+Run these commands sequentially on an idle machine from a clean checkout
+with Python 3.10+ and assertions enabled. Choose a new reports directory
+for each revision. Omit `--json` for console output alone.
 
-Run `python3 tests/waterfox-memory.py /path/to/waterfox` separately. After
-five warm-ups it reloads all three scripts 50 times, checking native handler
-restoration and collecting parent RSS, allocated heap and live weak references
-every ten cycles after memory minimization and GC/CC. Retained menu or marker
-nodes at the end fail the test. Other objects and content processes need
-separate profiling.
+```sh
+python3 tests/waterfox-benchmark.py /path/to/waterfox --json reports/performance.json
+python3 tests/waterfox-memory.py /path/to/waterfox --json reports/memory.json
+python3 tests/waterfox-memory.py /path/to/waterfox --extended --json reports/extended.json
+python3 tests/benchmark-summary.py reports
+```
+
+Six fresh offline profiles cover shallow and deep trees under native Waterfox,
+the source CSS alone and the same CSS with all three scripts. Each uses the
+same vertical tree preferences and batches of 25 lazy tabs. The 100, 300 and
+500 tab counts exclude the original blank tab. Depth is 1 or 11. Each size
+times 20 collapse/expand pairs after three warm-ups. The first root has four
+children or eleven chained descendants. The JSON separates calls to the native
+toggle, synchronous guide updates and the remaining style/layout flush forced
+by a geometry read. Native calls can trigger layout internally. The total
+includes validation and timer overhead. Medians of the parts need not sum
+to the total. These measurements exclude rasterization and frame presentation.
+
+The scripted profiles additionally time 40 stable guide paints after five
+warm-ups and require zero tracked decoration mutations. A separate profile
+times 40 dragover events with eleven descendants and checks the resulting
+hierarchy. Drop and favicon scenarios include polling and automation overhead.
+
+Memory runs start with five warm-ups. Standard mode uses one window and 20
+fixture tabs for 50 reloads. Extended mode uses two windows of 100 fixture
+tabs each for 200 simultaneous reload rounds. Each window also opens, pins,
+unpins and closes a tab per round. Use `--cycles 2000` or another positive
+multiple of ten for longer runs. Every ten rounds the test minimizes memory,
+forces GC/CC, and records parent resident and allocated heap bytes, aggregate
+child memory from Gecko, child count, elapsed time and surviving weak references
+to menu nodes, indicators and unload callbacks. Remaining tracked objects
+at the last checkpoint fail the test. The linear slope includes the baseline
+and is expressed in MiB per 100 rounds. Inspect the series alongside the
+slope. Process counts, caching and allocation changes can move the readings
+independently of retained objects. This exercises script reloads, not physical
+memory consumption over a full browsing day.
+
+The Waterfox workflow runs the comparison on manual dispatch, the validation
+branch and Mondays (2,000 extended cycles on Mondays). Each run publishes a
+summary and a JSON artifact named `waterfox-benchmarks-<run>-<attempt>`
+with up to 90 days of retention. Match revision, OS, architecture, browser
+version/build and workload before comparing. The revision identifies HEAD,
+so local uncommitted changes are not represented by that identifier.
 
 Local Windows baseline and two runs after skipping unchanged row decorations,
 in milliseconds. The two runs show the variability of wall-clock timings.

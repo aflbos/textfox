@@ -16,7 +16,7 @@ permissions:
 jobs:
   waterfox-smoke:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 40
     env:
       WATERFOX_VERSION: '6.7.9'
       WATERFOX_SHA256: b528cca5e96a2d9676b021277c1cb632f9e10dbfa27e845866278754e0c8c5b6
@@ -51,6 +51,21 @@ jobs:
         run: python3 -u tests/browser-accessibility.py "$RUNNER_TEMP/waterfox/waterfox"
       - name: Measure tree operations and script retention
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/codex/phase-6-validation'
+        id: benchmarks
         run: |
-          python3 -u tests/waterfox-benchmark.py "$RUNNER_TEMP/waterfox/waterfox"
-          python3 -u tests/waterfox-memory.py "$RUNNER_TEMP/waterfox/waterfox"
+          browser="$RUNNER_TEMP/waterfox/waterfox"
+          reports="$RUNNER_TEMP/benchmarks"
+          cycles=200
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then cycles=2000; fi
+          python3 -u tests/waterfox-benchmark.py "$browser" --json "$reports/performance.json"
+          python3 -u tests/waterfox-memory.py "$browser" --json "$reports/memory.json"
+          python3 -u tests/waterfox-memory.py "$browser" --extended --cycles "$cycles" --json "$reports/extended.json"
+          python3 tests/benchmark-summary.py "$reports" >> "$GITHUB_STEP_SUMMARY"
+      - name: Archive benchmark history
+        if: always() && steps.benchmarks.outcome != 'skipped'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: waterfox-benchmarks-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/benchmarks/*.json
+          retention-days: 90
+          if-no-files-found: error

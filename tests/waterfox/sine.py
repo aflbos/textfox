@@ -46,8 +46,8 @@ try {
 }
 """, enabled, missing)
         expected = [
-            "[Textfox] Tree drop APIs unavailable. Using native drag handlers.",
-            "[Textfox] Tree move APIs unavailable. Using native shortcuts.",
+            f"[Textfox] Tree drop missing {missing or '_previewDropPlacement'}. Using native drag handlers.",
+            f"[Textfox] Tree move missing {missing or '_syncSubtreeStripPosition'}. Using native shortcuts.",
         ] if enabled else []
         assert result == [True] * 4 + [expected], result
     print("PASS missing tree APIs preserve native drops, shortcuts and independent controls")

@@ -8,6 +8,22 @@ const require = createRequire(import.meta.url);
 const { buildTreeTracks, planMove, canMoveTree, canAttach } = require("../chrome/tab-move-menu.uc.js");
 const { blockPlacement, gridOffset, supportsTreeDrop } = require("../chrome/tab-drop-position.uc.js");
 
+test("missing favicon capabilities are named only when diagnostics are enabled", () => {
+  const source = readFileSync(new URL("../chrome/pinned-favicons.uc.js", import.meta.url), "utf8");
+  for (const enabled of [false, true]) {
+    const messages = [];
+    vm.runInNewContext(source, {
+      window: {gBrowser: {tabContainer: {}}},
+      Services: {
+        prefs: {getBoolPref: () => enabled},
+        console: {logStringMessage: message => messages.push(message)},
+      },
+    });
+    assert.deepEqual(messages, enabled ?
+      ["[Textfox] Pinned favicons missing addTabsProgressListener. Keeping native icons."] : []);
+  }
+});
+
 test("only the latest favicon request can replace or clear the cached icon", async () => {
   let notify, unload, decoration;
   const requests = [];

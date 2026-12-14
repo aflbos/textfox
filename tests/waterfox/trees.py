@@ -402,7 +402,7 @@ return {
 """, length)
     try:
         if length > 3:
-            print(length - 1, "descendants", execute("""
+            metrics = execute("""
 const {parent, eventAt} = window.textfoxTestParentDrag;
 const samples = [];
 for (let i = 0; i < 40; i++) {
@@ -414,7 +414,8 @@ for (let i = 0; i < 40; i++) {
 }
 samples.sort((a,b) => a - b);
 return {dragMedianMs: (samples[19]+samples[20])/2, dragP95Ms: samples[37]};
-"""))
+""")
+            print(length - 1, "descendants", metrics)
         offsets = initial["offsets"]
         assert initial["following"] and all(abs(offset - offsets[0]) < 1 for offset in offsets), initial
         assert execute("""
@@ -449,7 +450,8 @@ return target._tPos + 1 === parent._tPos && grandchild._tPos + 1 === after._tPos
 """), bool, "the complete branch settles at the new position",
         )
         if length > 3:
-            print("Drop through verified placement ms", round((monotonic() - started) * 1000, 2))
+            metrics["dropVerifiedMs"] = round((monotonic() - started) * 1000, 2)
+            print("Drop through verified placement ms", metrics["dropVerifiedMs"])
     finally:
         execute("""
 gBrowser.tabContainer.tabDragAndDrop.finishAnimateTabMove();
@@ -458,3 +460,5 @@ for (const tab of [...rows.toReversed(), target, after]) gBrowser.removeTab(tab,
 delete window.textfoxTestParentDrag;
 """)
     print("PASS descendants follow the parent from the first drag movement and keep their hierarchy")
+    if length > 3:
+        return metrics

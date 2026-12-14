@@ -1,11 +1,11 @@
-"""Measure repeated tree paints in a disposable Waterfox session."""
+"""Compare native Waterfox, Textfox CSS and Textfox with all three scripts."""
 
 import os
 from time import monotonic
 from unittest.mock import patch
 
-from gecko_session import browser_argument, gecko_profile
-from waterfox import ROOT, pinned, trees
+from gecko_session import gecko_profile
+from waterfox import ROOT, metrics, pinned, trees
 
 
 BATCH_SIZE = 25
@@ -14,35 +14,45 @@ SESSION_LIMIT = 240
 
 
 def main():
-    args = browser_argument(__doc__)
-    prefs = {"sidebar.revamp": True, "sidebar.verticalTabs": True,
-             "browser.tabs.verticalTabs.tree.enabled": True}
-    script = (ROOT / "chrome/tab-move-menu.uc.js").read_text(encoding="utf-8")
-    # Expose the actual painter only inside this disposable benchmark window.
-    hook = "function paintTreeLines()"
-    assert script.count(hook) == 1
-    # Synthetic drag coordinates must stay on screen. A 768px viewport
-    # scrolls under the pointer before the last target can receive the drop.
+    args = metrics.arguments(__doc__)
     with (
         patch.dict(os.environ, MOZ_HEADLESS_HEIGHT="1440"),
-        gecko_profile(args.browser, preferences=prefs, theme_dir=ROOT) as (_, _, execute),
+        gecko_profile(args.browser, preferences=metrics.PREFS, theme_dir=ROOT) as (_, _, execute),
     ):
-        execute(script)
-        execute((ROOT / "chrome/tab-drop-position.uc.js").read_text(encoding="utf-8"))
-        trees.check_dragged_parent_carries_branch(execute, length=12)
+        data = metrics.report(execute, "performance")
+        execute(metrics.script("tab-move-menu"))
+        execute(metrics.script("tab-drop-position"))
+        data["drag"] = trees.check_dragged_parent_carries_branch(execute, length=12)
         start = monotonic()
         pinned.check_pinned_favicon_cache(execute)
-        print("Favicon scenario including offline navigation ms", round((monotonic() - start) * 1000, 2))
+        data["faviconScenarioMs"] = round((monotonic() - start) * 1000, 2)
+    data["trees"] = []
     for deep in (False, True):
-        measure(args, prefs, script, hook, deep)
+        for mode in ("native", "css", "scripts"):
+            measure(args.browser, mode, deep, data["trees"])
+    metrics.save(args.json, data)
 
 
-def measure(args, prefs, script, hook, deep):
+def measure(browser, mode, deep, rows):
     deadline = monotonic() + SESSION_LIMIT
-    with gecko_profile(args.browser, preferences=prefs, theme_dir=ROOT,
+    with gecko_profile(browser, preferences=metrics.PREFS, theme_dir=None if mode == "native" else ROOT,
                        command_timeout=COMMAND_TIMEOUT) as (_, _, execute):
-        execute(script.replace(hook, "window.measurePaint = paintTreeLines; " + hook))
-        print("Waterfox", execute("return Services.appinfo.version;"))
+        print(mode, "deep" if deep else "shallow", flush=True)
+        if mode == "scripts":
+            for name in metrics.SCRIPTS:
+                source = metrics.script(name)
+                if name == "tab-move-menu":
+                    hook = "function paintTreeLines()"
+                    assert source.count(hook) == 1
+                    source = source.replace(hook, "window.measurePaint = paintTreeLines; " + hook)
+                execute(source)
+        assert execute("""
+const tabs = gBrowser.tabContainer;
+const themed = getComputedStyle(document.documentElement).getPropertyValue("--tf-bg").trim();
+return Boolean(themed) === (arguments[0] !== "native") &&
+  (arguments[0] !== "scripts" || (typeof window.measurePaint === "function" &&
+   document.getElementById("textfox-tab-drop-position") && tabs.hasAttribute("textfox-pinned-favicons-active")));
+""", mode), mode
         count = 0
         for size in (100, 300, 500):
             started = monotonic()
@@ -65,49 +75,70 @@ return tabs.length;
 """, target, deep)
                 assert count == target, (count, target)
             print(f"Measuring {size} tabs after {monotonic() - started:.2f}s of setup", flush=True)
-            result = execute("""
-const observer = new MutationObserver(() => {});
-observer.observe(gBrowser.tabContainer, {attributes: true, subtree: true,
-  attributeFilter: ["style", "textfox-tree-color", "textfox-tree-line",
-    "textfox-tree-color-root", "textfox-tree-color-auto"]});
-for (let i = 0; i < 5; i++) window.measurePaint();
-observer.takeRecords();
-const samples = [];
-for (let i = 0; i < 40; i++) {
-  const start = performance.now();
-  window.measurePaint();
-  samples.push(performance.now() - start);
-}
-samples.sort((a, b) => a - b);
-const mutations = observer.takeRecords().length;
-observer.disconnect();
-const tree = gBrowser.TreeTabsService;
-const depth = Math.max(...window.measureTabs.map(tab => tree.getAncestors(tab).length));
-return {depth, painted: window.measureTabs.filter(t => t.hasAttribute("textfox-tree-line")).length,
-  mutationsPerPaint: mutations / samples.length,
-  medianMs: (samples[19] + samples[20]) / 2, p95Ms: samples[37]};
-""")
-            print(size, result, flush=True)
+            result = execute(MEASURE, mode == "scripts")
             assert result["depth"] == (11 if deep else 1), result
-            assert result["painted"] == size, result
+            assert result["painted"] == (size if mode == "scripts" else 0), result
             assert result["mutationsPerPaint"] == 0, result
-            if deep:
-                print(size, execute("""
-const root = window.measureTabs[0];
-const samples = [];
-for (let i = 0; i < 20; i++) {
+            samples = result.pop("samples")
+            row = dict(mode=mode, tabs=size, **result)
+            for key in samples:
+                if samples[key]:
+                    row[key] = metrics.timings(samples[key])
+            rows.append(row)
+            print(row, flush=True)
+
+
+# Measure synchronous calls. Native code may itself flush layout, so the final
+# geometry read measures only the remaining style/layout work, not rasterization.
+MEASURE = """
+const scripted = arguments[0];
+const tabs = window.measureTabs;
+const tree = gBrowser.TreeTabsService;
+const samples = {stablePaint: [], toggle: [], guides: [], flush: [], total: []};
+let mutations = 0;
+if (scripted) {
+  for (let i = 0; i < 5; i++) window.measurePaint();
+  const observer = new MutationObserver(() => {});
+  observer.observe(gBrowser.tabContainer, {attributes: true, subtree: true,
+    attributeFilter: ["style", "textfox-tree-color", "textfox-tree-line",
+      "textfox-tree-color-root", "textfox-tree-color-auto"]});
+  for (let i = 0; i < 40; i++) {
+    const start = performance.now();
+    window.measurePaint();
+    samples.stablePaint.push(performance.now() - start);
+  }
+  mutations = observer.takeRecords().length;
+  observer.disconnect();
+}
+const depth = Math.max(...tabs.map(tab => tree.getAncestors(tab).length));
+const painted = tabs.filter(t => t.hasAttribute("textfox-tree-line")).length;
+const probe = tabs[12];
+probe.getBoundingClientRect();
+for (let i = -3; i < 20; i++) {
+  let toggle = 0, guides = 0, flush = 0;
   const start = performance.now();
   for (let j = 0; j < 2; j++) {
-    gBrowser.TreeTabsService.toggleCollapsed(root);
-    window.measurePaint();
-    window.measureTabs[12].getBoundingClientRect();
-    if (window.measureTabs[1].visible !== Boolean(j)) throw Error("Unexpected collapse state");
+    const t0 = performance.now();
+    tree.toggleCollapsed(tabs[0]);
+    const t1 = performance.now();
+    if (scripted) window.measurePaint();
+    const t2 = performance.now();
+    probe.getBoundingClientRect();
+    const t3 = performance.now();
+    if (tabs[1].visible !== Boolean(j)) throw Error("Unexpected collapse state");
+    toggle += t1 - t0;
+    guides += t2 - t1;
+    flush += t3 - t2;
   }
-  samples.push(performance.now() - start);
+  if (i >= 0) {
+    samples.total.push(performance.now() - start);
+    samples.toggle.push(toggle);
+    if (scripted) samples.guides.push(guides);
+    samples.flush.push(flush);
+  }
 }
-samples.sort((a,b) => a - b);
-return {collapseExpandLayoutMedianMs: (samples[9]+samples[10])/2, p95Ms: samples[18]};
-"""), flush=True)
+return {depth, painted, mutationsPerPaint: mutations / 40, samples};
+"""
 
 
 if __name__ == "__main__":
