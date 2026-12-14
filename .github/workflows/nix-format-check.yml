@@ -17,8 +17,6 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Install Nix
         uses: DeterminateSystems/nix-installer-action@c8249a3f7a40404c74628cf4686960563414c544
-      - name: Check Nix formatting with nixfmt
-        run: nix run --inputs-from . nixpkgs#nixfmt-tree -- --ci
       - name: Parse the Nix flake and modules
         run: |
           nix-instantiate --parse flake.nix >/dev/null
@@ -39,3 +37,10 @@ jobs:
           python3 tests/nix-wrapper.py "$wrapper/bin/firefox"
       - name: Build the stylesheet package
         run: nix build --no-link --no-update-lock-file --print-build-logs .#default
+      - name: Check Nix formatting with nixfmt
+        if: ${{ !cancelled() }}
+        run: |
+          nix run --inputs-from . nixpkgs#nixfmt-tree -- --ci || {
+            git diff -- '*.nix'
+            exit 1
+          }

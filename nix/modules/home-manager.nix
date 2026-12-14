@@ -95,8 +95,10 @@ in
       enable = true;
       profiles = lib.mkMerge (
         map (profile: {
-          "${profile}".extraConfig = builtins.readFile ../../user.js;
-          "${profile}".settings = lib.mapAttrs (_: lib.mkDefault) cfg.iconPrefs;
+          "${profile}" = {
+            extraConfig = builtins.readFile ../../user.js;
+            settings = lib.mapAttrs (_: lib.mkDefault) cfg.iconPrefs;
+          };
         }) cfg.profiles
       );
     };
