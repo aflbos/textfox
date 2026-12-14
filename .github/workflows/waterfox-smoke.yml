@@ -47,6 +47,10 @@ jobs:
       - name: Run the full Waterfox interface suite
         if: github.event_name != 'pull_request'
         run: python3 -u tests/waterfox-chrome.py "$RUNNER_TEMP/waterfox/waterfox"
-      - name: Measure repeated tree paints
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        run: python3 -u tests/waterfox-benchmark.py "$RUNNER_TEMP/waterfox/waterfox"
+      - name: Check keyboard focus and painted contrast at both scales
+        run: python3 -u tests/browser-accessibility.py "$RUNNER_TEMP/waterfox/waterfox"
+      - name: Measure tree operations and script retention
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/codex/phase-6-validation'
+        run: |
+          python3 -u tests/waterfox-benchmark.py "$RUNNER_TEMP/waterfox/waterfox"
+          python3 -u tests/waterfox-memory.py "$RUNNER_TEMP/waterfox/waterfox"

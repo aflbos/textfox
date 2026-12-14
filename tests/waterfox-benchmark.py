@@ -3,7 +3,7 @@
 from time import monotonic
 
 from gecko_session import browser_argument, gecko_profile
-from waterfox import ROOT
+from waterfox import ROOT, pinned, trees
 
 
 BATCH_SIZE = 25
@@ -19,6 +19,18 @@ def main():
     # Expose the actual painter only inside this disposable benchmark window.
     hook = "function paintTreeLines()"
     assert script.count(hook) == 1
+    with gecko_profile(args.browser, preferences=prefs, theme_dir=ROOT) as (_, _, execute):
+        execute(script)
+        execute((ROOT / "chrome/tab-drop-position.uc.js").read_text(encoding="utf-8"))
+        trees.check_dragged_parent_carries_branch(execute, length=12)
+        start = monotonic()
+        pinned.check_pinned_favicon_cache(execute)
+        print("Favicon scenario including offline navigation ms", round((monotonic() - start) * 1000, 2))
+    for deep in (False, True):
+        measure(args, prefs, script, hook, deep)
+
+
+def measure(args, prefs, script, hook, deep):
     deadline = monotonic() + SESSION_LIMIT
     with gecko_profile(args.browser, preferences=prefs, theme_dir=ROOT,
                        command_timeout=COMMAND_TIMEOUT) as (_, _, execute):
@@ -37,11 +49,13 @@ const tabs = window.measureTabs ??= [];
 while (tabs.length < arguments[0]) {
   const tab = gBrowser.addTrustedTab("about:blank", {skipAnimation: true, createLazyBrowser: true});
   const index = tabs.length;
-  if (index % 5) gBrowser.TreeTabsService.attachTab(tab, tabs[index - index % 5]);
+  if (arguments[1]) {
+    if (index % 12) gBrowser.TreeTabsService.attachTab(tab, tabs[index - 1]);
+  } else if (index % 5) gBrowser.TreeTabsService.attachTab(tab, tabs[index - index % 5]);
   tabs.push(tab);
 }
 return tabs.length;
-""", target)
+""", target, deep)
                 assert count == target, (count, target)
             print(f"Measuring {size} tabs after {monotonic() - started:.2f}s of setup", flush=True)
             result = execute("""
@@ -60,13 +74,33 @@ for (let i = 0; i < 40; i++) {
 samples.sort((a, b) => a - b);
 const mutations = observer.takeRecords().length;
 observer.disconnect();
-return {painted: window.measureTabs.filter(t => t.hasAttribute("textfox-tree-line")).length,
+const tree = gBrowser.TreeTabsService;
+const depth = Math.max(...window.measureTabs.map(tab => tree.getAncestors(tab).length));
+return {depth, painted: window.measureTabs.filter(t => t.hasAttribute("textfox-tree-line")).length,
   mutationsPerPaint: mutations / samples.length,
   medianMs: (samples[19] + samples[20]) / 2, p95Ms: samples[37]};
 """)
             print(size, result, flush=True)
+            assert result["depth"] == (11 if deep else 1), result
             assert result["painted"] == size, result
             assert result["mutationsPerPaint"] == 0, result
+            if deep:
+                print(size, execute("""
+const root = window.measureTabs[0];
+const samples = [];
+for (let i = 0; i < 20; i++) {
+  const start = performance.now();
+  for (let j = 0; j < 2; j++) {
+    gBrowser.TreeTabsService.toggleCollapsed(root);
+    window.measurePaint();
+    window.measureTabs[12].getBoundingClientRect();
+    if (window.measureTabs[1].visible !== Boolean(j)) throw Error("Unexpected collapse state");
+  }
+  samples.push(performance.now() - start);
+}
+samples.sort((a,b) => a - b);
+return {collapseExpandLayoutMedianMs: (samples[9]+samples[10])/2, p95Ms: samples[18]};
+"""), flush=True)
 
 
 if __name__ == "__main__":

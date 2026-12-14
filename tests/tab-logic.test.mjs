@@ -72,12 +72,24 @@ test("a missing Waterfox capability only disables dependent operations", () => {
     assert.equal(check(null, tree), false);
     assert.equal(check(drag, null), false);
   }
-  delete drag._previewDropPlacement;
-  assert.equal(supportsTreeDrop(drag, tree), false);
-  assert.equal(canMoveTree(drag, tree), true);
-  delete tree.moveTabSubtree;
-  assert.equal(canMoveTree(drag, tree), false);
-  assert.equal(canAttach(drag, tree), true);
-  delete tree._wouldExceedMaxDepth;
-  assert.equal(canAttach(drag, tree), false);
+  const move = "_isEnabled _getLogicalTab _syncSubtreeStripPosition ";
+  const dependencies = new Map([
+    [canMoveTree, move + "getParent getChildren getRootTabs moveTabSubtree"],
+    [canAttach, move + "getParent getDescendants _getStateForTab _wouldExceedMaxDepth attachTab"],
+    [supportsTreeDrop, "getAttachTarget _placementBetween _isEnabled _getLogicalTab _isDropIntoPinnedArea " +
+      "_previewDropPlacement _dropElementContainsAnyTab getParent getChildren getAncestors getDescendants " +
+      "_getStateForTab _wouldExceedMaxDepth"],
+  ]);
+  for (const object of [drag, tree]) {
+    for (const name of Object.keys(object)) {
+      const original = object[name];
+      for (const value of [undefined, true]) {
+        object[name] = value;
+        for (const [check, names] of dependencies) {
+          assert.equal(check(drag, tree), !names.split(" ").includes(name), check.name + " " + name);
+        }
+      }
+      object[name] = original;
+    }
+  }
 });

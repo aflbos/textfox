@@ -35,6 +35,10 @@ jobs:
         run: |
           wrapper=$(nix build --no-link --print-out-paths --no-update-lock-file .#checks.x86_64-linux.nixosWrapper)
           python3 tests/nix-wrapper.py "$wrapper/bin/firefox"
+      - name: Test the source theme directly in Firefox
+        run: |
+          firefox=$(nix build --inputs-from . --no-link --print-out-paths nixpkgs#firefox)
+          python3 -u tests/browser-accessibility.py "$firefox/bin/firefox"
       - name: Build the stylesheet package
         run: nix build --no-link --no-update-lock-file --print-build-logs .#default
       - name: Check Nix formatting with nixfmt

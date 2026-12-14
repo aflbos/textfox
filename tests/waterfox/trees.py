@@ -1,5 +1,7 @@
 """Waterfox trees checks."""
 
+from time import monotonic
+
 from . import ROOT, wait_for
 
 
@@ -370,15 +372,16 @@ try {
     print("PASS a plain drag cannot detach a child")
 
 
-def check_dragged_parent_carries_branch(execute):
+def check_dragged_parent_carries_branch(execute, length=3):
     initial = execute("""
-const [parent, child, grandchild, target, after] = Array.from({ length: 5 }, () =>
-  gBrowser.addTrustedTab("about:blank", { skipAnimation: true })
+const rows = Array.from({ length: arguments[0] + 2 }, () =>
+  gBrowser.addTrustedTab("about:blank", { skipAnimation: true, createLazyBrowser: true })
 );
+const [target, after] = rows.splice(-2);
+const [parent, child] = rows;
+const grandchild = rows.at(-1);
 const tree = gBrowser.TreeTabsService;
-tree.attachTab(child, parent);
-tree.attachTab(grandchild, child);
-const rows = [parent, child, grandchild];
+for (let i = 1; i < rows.length; i++) tree.attachTab(rows[i], rows[i - 1]);
 const boxes = new Map([...rows, target, after].map(tab => [tab, tab.getBoundingClientRect()]));
 const transfer = new DataTransfer();
 const eventAt = (type, tab, offset, shiftKey = false) => {
@@ -394,10 +397,24 @@ transfer.dropEffect = "move";
 parent.dispatchEvent(eventAt("dragover", parent, 5));
 return {
   offsets: rows.map(tab => tab.getBoundingClientRect().top - boxes.get(tab).top),
-  following: [child, grandchild].every(tab => tab.hasAttribute("textfox-dragged-branch")),
+  following: rows.slice(1).every(tab => tab.hasAttribute("textfox-dragged-branch")),
 };
-""")
+""", length)
     try:
+        if length > 3:
+            print(length - 1, "descendants", execute("""
+const {parent, eventAt} = window.textfoxTestParentDrag;
+const samples = [];
+for (let i = 0; i < 40; i++) {
+  const event = eventAt("dragover", parent, 5 + i % 2);
+  const start = performance.now();
+  parent.dispatchEvent(event);
+  parent.getBoundingClientRect();
+  samples.push(performance.now() - start);
+}
+samples.sort((a,b) => a - b);
+return {dragMedianMs: (samples[19]+samples[20])/2, dragP95Ms: samples[37]};
+"""))
         offsets = initial["offsets"]
         assert initial["following"] and all(abs(offset - offsets[0]) < 1 for offset in offsets), initial
         assert execute("""
@@ -417,6 +434,7 @@ const extra = parseFloat(target.style.translate.split(" ").at(-1)) || 0;
 return [Math.abs(shift + extra), boxes.get(grandchild).bottom - boxes.get(parent).top];
 """)
         assert abs(gap[0] - gap[1]) < 1, gap
+        started = monotonic()
         execute("""
 const { after, eventAt } = window.textfoxTestParentDrag;
 after.dispatchEvent(eventAt("drop", after, -10));
@@ -425,12 +443,13 @@ after.dispatchEvent(eventAt("drop", after, -10));
             lambda: execute("""
 const { parent, child, grandchild, target, after, rows } = window.textfoxTestParentDrag;
 const tree = gBrowser.TreeTabsService;
-return target._tPos + 1 === parent._tPos && parent._tPos + 1 === child._tPos &&
-  child._tPos + 1 === grandchild._tPos && grandchild._tPos + 1 === after._tPos &&
-  tree.getParent(child) === parent && tree.getParent(grandchild) === child &&
+return target._tPos + 1 === parent._tPos && grandchild._tPos + 1 === after._tPos &&
+  rows.every((tab, i) => !i || (tree.getParent(tab) === rows[i-1] && tab._tPos === parent._tPos+i)) &&
   [...rows, target, after].every(tab => !tab.style.translate && !tab.hasAttribute("textfox-dragged-branch"));
 """), bool, "the complete branch settles at the new position",
         )
+        if length > 3:
+            print("Drop through verified placement ms", round((monotonic() - started) * 1000, 2))
     finally:
         execute("""
 gBrowser.tabContainer.tabDragAndDrop.finishAnimateTabMove();

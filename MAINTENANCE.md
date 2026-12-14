@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | Waterfox on Windows, Gecko 153.9.0, build 20261205165715 | Local full and smoke runs, horizontal and vertical tabs, tree moves, groups, loading and unloading the three scripts | Headless disposable profiles. The main suite simulates script loading. The separate Sine 2.3.4.1c panel test uses local Git archives. |
 | Waterfox 6.7.9 on Ubuntu 24.04 x86-64 | CI target pinned by archive SHA-256 in [waterfox-smoke.yml](.github/workflows/waterfox-smoke.yml) | Check the workflow result for the revision you intend to install. |
-| Latest Firefox | CSS installation and generated Nix styles | Waterfox tree and status features require Waterfox. Verify Firefox on its own before claiming version support. |
+| Firefox from locked nixpkgs | Linux CI tests the source theme directly and the NixOS wrapper separately | No Waterfox tree or status features. Check the version printed by the job. |
 | Bash on Linux and macOS | Profile installer CI, including upgrades and rollback | Local Windows checks use Git Bash. |
 | Windows PowerShell and PowerShell 7 | Local Sine installer regression tests in temporary profiles | Verify the Sine panel separately. |
 | Home Manager and NixOS | Linux CI builds against the flake lock and pinned Home Manager input | CI starts the NixOS module’s wrapped Firefox on Linux, verifies the two digests and checks the second launch. |
@@ -37,10 +37,21 @@ The weekly and manually dispatched Waterfox jobs also run this command.
 Run Python with assertions enabled. Preparation uses batches of 25 tabs with a
 30-second command timeout and a session budget of 240 seconds checked between
 batches. The log reports setup time for each increment separately.
-Each group has a root and four children. The script opens lazy blank tabs,
+Separate profiles use roots with four children and chains up to eleven levels below the root. The script opens lazy blank tabs,
 warms up five times and measures 40 synchronous calls per size. It checks that
 all rows have guides and repeated paints produce zero tracked DOM mutations.
-Measurements exclude browser startup, layout, rasterization and tab creation.
+Painter timings exclude browser startup, layout, rasterization and tab creation.
+Deep profiles also time 20 collapse/expand pairs including synchronous layout.
+A separate session drags a parent with eleven descendants, times 40 dragover
+events including layout and verifies the order and parent of every moved row.
+Drop and favicon scenario times include automation overhead and polling.
+
+Run `python3 tests/waterfox-memory.py /path/to/waterfox` separately. After
+five warm-ups it reloads all three scripts 50 times, checking native handler
+restoration and collecting parent RSS, allocated heap and live weak references
+every ten cycles after memory minimization and GC/CC. Retained menu or marker
+nodes at the end fail the test. Other objects and content processes need
+separate profiling.
 
 Local Windows baseline and two runs after skipping unchanged row decorations,
 in milliseconds. The two runs show the variability of wall-clock timings.
@@ -57,8 +68,11 @@ the median and tail separately. Keep timing out of pass/fail criteria.
 ## Accessibility
 
 Every Monday at 05:17 UTC the full Waterfox workflow checks keyboard focus
-versus selection, reduced motion, compact windows and the toolbar foreground
-against the theme background in light and dark fixtures (minimum 4.5 to 1).
+versus selection, reduced motion, compact windows and light and dark themes. Run
+`python3 tests/browser-accessibility.py /path/to/browser` with either browser.
+At 100% and 200%, check the selected label and address field against sampled
+painted backgrounds (4.5 to 1), plus the menu button and keyboard focus ring
+(3 to 1). The Waterfox vertical suite also samples the visible status bar.
 Before a release, also navigate by keyboard through the address bar, sidebar,
 tab menus and tree controls in both orientations. Check visible focus, text
 clipping at 200% scaling, native high contrast and screen reader labels.
@@ -91,5 +105,26 @@ sha256sum textfox.zip
 
 The Sine repository installer follows main. For reproducibility use a verified
 tagged checkout with the [local installer](readme.md#instalação-local-e-configuração).
-To roll back, back up local edits, reinstall the previous verified revision and
-restore compatible overrides.
+
+## Update and rollback
+
+1. Record the active profile, browser build, revision, installation channel
+   and Nix generation where applicable. Close the browser. Keep a private
+   backup of the profile, overrides and lock file outside the installation.
+2. Test the candidate on a disposable profile first. Use the same channel to
+   update and revert. Keep old packages until the second launch succeeds.
+   - Bash users run `bash tf-install.sh` from the verified checkout. For
+     rollback run it from the previous checkout. Preserve edited config files
+     and review conflicts in `chrome/textfox-backups/`.
+   - For Sine, pause automatic updates during recovery. Reinstall from the
+     verified local checkout with `tools/install-sine.ps1`. Preserve pending
+     receipts and `chrome/textfox-sine-backups/`. Follow the installer recovery
+     instructions in the README before switching revisions.
+   - For manual installs restore the matching CSS, icons and scripts together.
+     Merge compatible overrides from the backup.
+   - For Home Manager or NixOS restore the previous configuration and lock,
+     then activate it or switch to the recorded generation. If the wrapper
+     reports local edits, save and reconcile them before retrying.
+3. Restart twice. Verify the address bar, focus, tab order, overrides and
+   enabled scripts. If recovery fails, close the browser and restore the
+   saved profile to a separate directory for inspection. Keep both copies.

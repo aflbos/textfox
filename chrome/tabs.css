@@ -168,6 +168,10 @@ tab-group {
   background-color: color-mix(in srgb, currentColor 12%, transparent) !important;
 }
 
+:root[lwtheme] .tabbrowser-tab[visuallyselected] > .tab-stack > .tab-background {
+  background-color: color-mix(in srgb, var(--lwt-text-color, CanvasText) 12%, var(--tf-bg)) !important;
+}
+
 /* The active tab keeps a thicker edge even while another tab is hovered. */
 .tabbrowser-tab[visuallyselected] > .tab-stack > .tab-background {
   border-color: var(--textfox-tab-group-border, var(--tf-accent)) !important;

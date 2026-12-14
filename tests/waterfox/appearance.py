@@ -24,8 +24,6 @@ const color = (value) => {
 };
 const navbar = document.getElementById("nav-bar");
 const colors = {
-  foreground: getComputedStyle(navbar).color,
-  background: color("var(--tf-bg)"),
   border: getComputedStyle(navbar).borderTopColor,
   accent: color("var(--tf-accent)"),
   iconColor: color("var(--toolbarbutton-icon-fill)"),
@@ -97,20 +95,81 @@ return {
 """
 
 
-def check_toolbar_contrast(execute):
-    def luminance(rgb):
-        assert rgb.startswith("rgb("), rgb
-        channels = [int(value) / 255 for value in rgb[4:-1].split(",")]
-        linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
-        return sum(c * weight for c, weight in zip(linear, (0.2126, 0.7152, 0.0722)))
+# Sample the actual backdrop after transitions, including composited layers.
+# Use the most frequent pixel in the inner strip to exclude glyphs and edges.
+PAINTED = """
+return (async () => {
+  await new Promise(resolve => window.setTimeout(resolve, 400));
+  const canvas = document.createElementNS("http://www.w3.org/1999/xhtml", "canvas");
+  const ctx = canvas.getContext("2d", {willReadFrequently: true});
+  function sample(node, toolbar = false) {
+    const box = node.getBoundingClientRect();
+    const width = Math.min(80, Math.floor(box.width) - 4);
+    const height = Math.min(10, Math.floor(box.height) - 4);
+    if (width <= 0 || height <= 0) throw new Error("Empty contrast sample: " + node.localName);
+    canvas.width = width;
+    canvas.height = height;
+    const left = Math.round(box.x + (box.width - width) / 2);
+    const top = Math.round(box.y + (toolbar ? 3 : (box.height - height) / 2));
+    ctx.drawWindow(window, left, top, width, height, "transparent", 1);
+    const pixels = ctx.getImageData(0, 0, width, height).data;
+    const counts = new Map();
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (pixels[i + 3] !== 255) continue;
+      const key = pixels.slice(i, i + 3).join(",");
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    const [rgb] = [...counts].sort((a, b) => b[1] - a[1])[0];
+    const color = getComputedStyle(node).color;
+    ctx.clearRect(0, 0, 1, 1);
+    ctx.fillStyle = color;
+    ctx.fillRect(0, 0, 1, 1);
+    return [[...ctx.getImageData(0, 0, 1, 1).data], rgb.split(",").map(Number)];
+  }
+  const menu = document.getElementById("PanelUI-menu-button");
+  const status = document.getElementById("status-bar");
+  const selected = gBrowser.selectedTab.querySelector(".tab-label");
+  const result = {
+    navigation: sample(menu, true),
+    address: sample(document.getElementById("urlbar-input")),
+    selected: sample(selected),
+  };
+  if (arguments[0]) {
+    const tab = gBrowser.selectedTab;
+    const css = getComputedStyle(tab.querySelector(".tab-background"));
+    if (!tab.matches(":focus-visible") || css.outlineStyle !== "dashed" || parseFloat(css.outlineWidth) < 2)
+      throw Error("Missing keyboard outline");
+    ctx.clearRect(0, 0, 1, 1);
+    ctx.fillStyle = css.outlineColor;
+    ctx.fillRect(0, 0, 1, 1);
+    result.focus = [[...ctx.getImageData(0, 0, 1, 1).data], result.selected[1]];
+  }
+  if (status?.checkVisibility() && status.getBoundingClientRect().top < innerHeight &&
+      status.getBoundingClientRect().height > 4) result.status = sample(status, true);
+  return result;
+})();
+"""
 
+
+def luminance(rgb):
+    channels = [value / 255 for value in rgb[:3]]
+    linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+    return sum(c * weight for c, weight in zip(linear, (0.2126, 0.7152, 0.0722)))
+
+
+def check_toolbar_contrast(execute, focused=False):
     light = {**DARK_THEME, "accentcolor": "#eff4fb", "textcolor": "#374260"}
     for theme in (light, DARK_THEME):
-        colors = execute(THEME_COLORS, theme)
-        low, high = sorted(luminance(colors[key]) for key in ("foreground", "background"))
-        ratio = (high + 0.05) / (low + 0.05)
-        assert ratio >= 4.5, (theme, colors, ratio)
-        print(f"PASS toolbar text against theme background {theme['accentcolor']} contrast {ratio:.2f}:1")
+        execute(THEME_COLORS, theme)
+        samples = execute(PAINTED, focused)
+        ratios = {}
+        for name, (fg, bg) in samples.items():
+            assert fg[3] == 255, (name, fg)
+            low, high = sorted([luminance(fg), luminance(bg)])
+            ratio = (high + 0.05) / (low + 0.05)
+            assert ratio >= (3 if name in ("navigation", "focus") else 4.5), (name, theme, samples, ratio)
+            ratios[name] = round(ratio, 2)
+        print("PASS painted contrast", theme["accentcolor"], ratios)
 
 
 def check_colors(execute):

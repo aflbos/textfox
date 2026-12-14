@@ -8,7 +8,7 @@ def check_missing_tree_methods(execute):
     # and native commands, hiding only capabilities required for tree moves.
     scripts = [(ROOT / f"chrome/{name}.uc.js").read_text(encoding="utf-8")
                for name in ("tab-drop-position", "tab-move-menu")]
-    for enabled in (False, True):
+    for enabled, missing in ((False, None), (True, None), (True, "_getLogicalTab"), (True, "_isEnabled")):
         result = execute("""
 const messages = [];
 const Services = {
@@ -17,16 +17,15 @@ const Services = {
   locale: window.Services.locale,
 };
 const drag = window.TreeTabsDnD;
-const preview = drag._previewDropPlacement;
-const sync = drag._syncSubtreeStripPosition;
+const missing = arguments[1] ? [arguments[1]] : ["_previewDropPlacement", "_syncSubtreeStripPosition"];
+const saved = missing.map(key => [key, Object.getOwnPropertyDescriptor(drag, key)]);
 const attach = drag.getAttachTarget;
 const placement = drag._placementBetween;
 const native = gBrowser.moveTabBackward;
 const cleanup = [];
 try {
   window.addUnloadListener = callback => cleanup.push(callback);
-  drag._previewDropPlacement = undefined;
-  drag._syncSubtreeStripPosition = undefined;
+  for (const key of missing) drag[key] = undefined;
   gBrowser.moveTabBackward = function(arg) { return this === gBrowser && arg === 42; };
 """ + "\n".join(scripts) + """
   return [
@@ -40,10 +39,12 @@ try {
   for (const unload of cleanup) unload();
   delete window.addUnloadListener;
   gBrowser.moveTabBackward = native;
-  drag._previewDropPlacement = preview;
-  drag._syncSubtreeStripPosition = sync;
+  for (const [key, descriptor] of saved) {
+    if (descriptor) Object.defineProperty(drag, key, descriptor);
+    else delete drag[key];
+  }
 }
-""", enabled)
+""", enabled, missing)
         expected = [
             "[Textfox] Tree drop APIs unavailable. Using native drag handlers.",
             "[Textfox] Tree move APIs unavailable. Using native shortcuts.",
