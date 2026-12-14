@@ -164,7 +164,8 @@ def check_toolbar_contrast(execute, focused=False):
              "toolbar_field": "#ffffff", "toolbar_field_text": "#111111"}
     dark_tab = {**light, "tab_selected": "#151923", "tab_text": "#dee3ed"}
     explicit = {**mixed, "toolbarColor": "#f2f3f4"}
-    for theme in (light, light_tab, mixed, explicit, dark_tab, DARK_THEME):
+    for case, theme in (("light", light), ("light tab", light_tab), ("toolbar text", mixed),
+                        ("explicit toolbar", explicit), ("dark tab", dark_tab), ("dark", DARK_THEME)):
         execute(THEME_COLORS, theme)
         samples = execute(PAINTED, focused)
         if "tab_selected" in theme:
@@ -178,7 +179,7 @@ def check_toolbar_contrast(execute, focused=False):
             ratio = (high + 0.05) / (low + 0.05)
             assert ratio >= (3 if name in ("navigation", "focus") else 4.5), (name, theme, samples, ratio)
             ratios[name] = round(ratio, 2)
-        print("PASS painted contrast", theme.get("tab_selected", theme["accentcolor"]), ratios)
+        print("PASS painted contrast", case, ratios)
 
 
 def check_colors(execute):

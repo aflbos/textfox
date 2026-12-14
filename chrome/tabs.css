@@ -199,7 +199,8 @@ tab-group {
 
 :root[lwtheme]:is([style*="--tab-background-color-selected:"], [style*="--toolbar-background-color:"])
   #tabbrowser-tabs .tabbrowser-tab[visuallyselected] > .tab-stack > .tab-background {
-  outline-color: var(--tab-selected-textcolor, var(--toolbar-text-color, currentColor)) !important;
+  outline-color: var(--tab-selected-textcolor, var(--tab-selected-text-color, currentColor)) !important;
+  outline-color: contrast-color(var(--tab-background-color-selected)) !important;
 }
 
 #textfox-tab-drop-position:not([hidden]) {

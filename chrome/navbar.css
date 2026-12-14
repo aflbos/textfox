@@ -99,6 +99,7 @@ toolbarbutton.bookmark-item:not(.subviewbutton) {
 /* Preserve explicit toolbar colors together. A transparent bar uses the frame text. */
 :root[lwtheme][style*="--toolbar-background-color:"] #nav-bar {
   background-color: var(--toolbar-background-color) !important;
+  color: var(--toolbar-text-color, CanvasText) !important;
 }
 
 :root[lwtheme][style*="--toolbar-text-color:"]:not([style*="--toolbar-background-color:"]) #nav-bar {
