@@ -252,6 +252,26 @@ check bash "$release/tf-install.sh" "$profile" </dev/null
 check cmp -s "$config" "$root/personal.css"
 printf 'PASS %s\n' "$scenario"
 
+scenario="Incomplete updates leave the active package and both entry points unchanged"
+cp -R "$profile/chrome/textfox" "$root/snapshot"
+for name in tabs.css content/about.css icons/tab.svg; do
+  file="$release/chrome/$name"
+  mv "$file" "$root/saved"
+  for condition in missing empty; do
+    if [[ $condition == empty ]]; then : > "$file"; fi
+    if bash "$release/tf-install.sh" "$profile" </dev/null >"$root/log" 2>&1; then
+      printf 'Accepted %s %s\n' "$condition" "$name" >&2
+      exit 1
+    fi
+    check grep -Fq "$name" "$root/log"
+    check diff -r "$root/snapshot" "$profile/chrome/textfox"
+    check grep -Fqx '@import url("textfox/userChrome.css");' "$profile/chrome/userChrome.css"
+    check grep -Fqx '@import url("textfox/userContent.css");' "$profile/chrome/userContent.css"
+  done
+  mv "$root/saved" "$file"
+done
+printf 'PASS %s\n' "$scenario"
+
 scenario="Unknown legacy configuration survives the first baseline and later updates"
 rm -- "$profile/chrome/textfox/.textfox-default-config.css"
 printf '/* older personal config */\n' > "$config"

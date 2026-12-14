@@ -59,6 +59,24 @@ function Assert-RegularPath([string]$Path, [switch]$Directory) {
   }
 }
 
+function Assert-ChromePackage([string]$Directory) {
+  $list = Join-Path $Directory "required-files.txt"
+  Assert-RegularPath $list
+  $lines = [IO.File]::ReadAllLines($list, $utf8)
+  if ($lines.Count -lt 2 -or $lines[0] -cne [string]($lines.Count - 1)) {
+    throw "Inventário incompleto: required-files.txt"
+  }
+  foreach ($name in $lines[1..($lines.Count - 1)]) {
+    if ($name -cnotmatch '\A((content|icons)/)?[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\z') {
+      throw "Caminho inválido no inventário: $name"
+    }
+    $file = [IO.FileInfo]::new((Join-Path $Directory $name))
+    if (-not $file.Exists -or $file.Length -eq 0 -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      throw "Arquivo obrigatório ausente ou vazio: $name"
+    }
+  }
+}
+
 function Convert-RegistryValue($Value) {
   if ($Value -is [System.Dynamic.ExpandoObject]) {
     $fields = [ordered]@{}
@@ -247,6 +265,11 @@ try {
         $theme.style.chrome -cne "chrome/userChrome.css" -or $theme.style.content -cne "chrome/userContent.css") {
       throw "O theme.json precisa declarar o ID do textfox, o nome, a versão, os caminhos CSS e preferences.json."
     }
+    # Reinstalling a local package must not change the user's activation choice.
+    $enabled = $true
+    if ($existing -and $existing.Value.enabled -is [bool]) {
+      $enabled = $existing.Value.enabled
+    }
     $entry = [ordered]@{
       style        = [ordered]@{ chrome = $theme.style.chrome; content = $theme.style.content }
       id           = $ModId
@@ -258,13 +281,13 @@ try {
       preferences  = $theme.preferences
       scripts      = $theme.scripts
       "no-updates" = $true
-      enabled      = $true
+      enabled      = $enabled
     }
     $mods | Add-Member -NotePropertyName $ModId -NotePropertyValue ([pscustomobject]$entry) -Force
 
     foreach ($property in $mods.PSObject.Properties) {
       $mod = $property.Value
-      if ($mod.enabled -and $mod.homepage -match '^(?:(?:https?://)?(?:www\.)?github\.com/)?adriankarlen/textfox(?:\.git)?(?:[/?#]|$)') {
+      if ($enabled -and $mod.enabled -and $mod.homepage -match '^(?:(?:https?://)?(?:www\.)?github\.com/)?adriankarlen/textfox(?:\.git)?(?:[/?#]|$)') {
         $mod.enabled = $false
         $disabledMods += $property.Name
       }
@@ -284,9 +307,7 @@ try {
   if (-not $Uninstall) {
     [IO.Directory]::CreateDirectory($staged) | Out-Null
     Copy-Item -LiteralPath (Join-Path $repo "chrome") -Destination (Join-Path $staged "chrome") -Recurse
-    if (-not [IO.File]::Exists((Join-Path $staged "chrome/content-config.css"))) {
-      throw "Arquivo ausente: chrome/content-config.css"
-    }
+    Assert-ChromePackage (Join-Path $staged "chrome")
     $stagedConfig = Join-Path $staged "chrome/config.css"
     $configBaseline = ".textfox-default-config.css"
     Copy-Item -LiteralPath $stagedConfig -Destination (Join-Path $staged $configBaseline)
@@ -326,7 +347,7 @@ try {
     foreach ($required in "tab-drop-position.uc.js", "tab-move-menu.uc.js", "pinned-favicons.uc.js") {
       if ($required -cnotin $scripts.Name) { throw "Script ausente no theme.json: $required" }
     }
-    $files = @($theme.style.chrome, $theme.style.content, $theme.preferences, "chrome/preset.css")
+    $files = @($theme.preferences)
     foreach ($script in $scripts) {
       $include = $script.Value.include
       if ($script.Name -cnotmatch '\A[a-zA-Z0-9_-]+\.uc\.js\z' -or $include -isnot [array] -or

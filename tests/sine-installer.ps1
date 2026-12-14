@@ -370,6 +370,26 @@ $cases = [ordered]@{
     Assert-True ([IO.File]::ReadAllText($profile.Manifest) -ceq $before) "O registro restaurado perdeu dados."
     Assert-True ([IO.File]::ReadAllText($entrypoint) -ceq "versão anterior") "O pacote ativo não foi restaurado."
   }
+  "Disabled local mod stays disabled on update and rollback" = {
+    $profile = New-Profile "disabled" $original
+    & $installer -ProfilePath $profile.Path
+    $data = Get-Manifest $profile
+    $data.$modId.enabled = $false
+    $data.original.enabled = $true
+    [IO.File]::WriteAllText($profile.Manifest, ($data | ConvertTo-Json -Depth 100))
+    $previous = New-InstallerCopy "previous-disabled"
+    $manifest = Join-Path (Split-Path -Parent (Split-Path -Parent $previous)) "theme.json"
+    $theme = Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json
+    $theme.version = "1.0.0-waterfox.1"
+    [IO.File]::WriteAllText($manifest, ($theme | ConvertTo-Json -Depth 100))
+    foreach ($script in $installer, $previous, $installer) {
+      & $script -ProfilePath $profile.Path
+      $data = Get-Manifest $profile
+      Assert-True ($data.$modId.enabled -is [bool] -and -not $data.$modId.enabled) "Local mod reactivated"
+      Assert-True $data.original.enabled "Disabled fork must not disable the original"
+      Assert-True ($data.outro.extra.value -eq 7) "Unrelated mod changed"
+    }
+  }
   "Pacote ou manifesto incompleto impede atualização" = {
     $profile = New-Profile "incomplete" $original
     & $installer -ProfilePath $profile.Path
@@ -379,11 +399,15 @@ $cases = [ordered]@{
     $copy = New-InstallerCopy "incomplete-source"
     $checkout = Split-Path -Parent (Split-Path -Parent $copy)
     $preferences = Join-Path $checkout "preferences.json"
-    foreach ($name in "tab-drop-position.uc.js", "tab-move-menu.uc.js", "pinned-favicons.uc.js", "preset.css") {
+    foreach ($name in "tab-drop-position.uc.js", "tab-move-menu.uc.js", "pinned-favicons.uc.js", "preset.css", "tabs.css", "content/about.css", "icons/tab.svg") {
       $file = Join-Path $checkout "chrome/$name"
       [IO.File]::Move($file, "$file.saved")
       Assert-Throws { & $copy -ProfilePath $profile.Path } $name
-      [IO.File]::Move("$file.saved", $file)
+      [IO.File]::WriteAllText($file, "")
+      Assert-Throws { & $copy -ProfilePath $profile.Path } $name
+      Assert-True ([IO.File]::ReadAllText($profile.Manifest) -ceq $before) "Changed registry for $name"
+      Assert-True ([IO.File]::ReadAllText($entrypoint) -ceq "versão anterior") "Changed package for $name"
+      [IO.File]::Copy("$file.saved", $file, $true)
     }
     $manifest = Join-Path $checkout "theme.json"
     $valid = [IO.File]::ReadAllText($manifest)

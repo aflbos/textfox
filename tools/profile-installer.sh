@@ -263,8 +263,27 @@ if [[ "$operation" == uninstall ]]; then
   exit 0
 fi
 
+# Check the distributed files before restoring any personal overrides.
+validate_package() {
+  local dir=$1 list="$1/required-files.txt" count name file seen=0
+  [[ -f "$list" && ! -L "$list" && -s "$list" ]] || fail "Missing required-files.txt"
+  {
+    read -r count || fail "Invalid required-files.txt"
+    count=${count%$'\r'}
+    [[ $count =~ ^[1-9][0-9]*$ ]] || fail "Invalid required-files.txt count"
+    while IFS= read -r name || [[ -n "$name" ]]; do
+      name=${name%$'\r'}
+      [[ $name =~ ^((content|icons)/)?[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$ ]] || fail "Invalid package path: $name"
+      file="$dir/$name"
+      [[ -f "$file" && ! -L "$file" && -s "$file" ]] || fail "Missing or empty package file: $name"
+      ((seen += 1))
+    done
+  } < "$list"
+  [[ $seen == "$count" ]] || fail "Incomplete required-files.txt"
+}
+
 cp -R -- "$repo/chrome" "$pending/textfox"
-[[ -s "$pending/textfox/preset.css" ]] || fail "Missing stylesheet: preset.css"
+validate_package "$pending/textfox"
 printf '%s\n' "$marker" > "$pending/textfox/.textfox-managed"
 cp -- "$pending/textfox/config.css" "$pending/textfox/.textfox-default-config.css"
 if $managed && path_exists "$package/config.css" && ! config_is_unmodified; then
@@ -273,14 +292,12 @@ if $managed && path_exists "$package/config.css" && ! config_is_unmodified; then
     printf 'Kept config.css. Copy personal about-page variables into the scoped block in content-config.css.\n'
   fi
 fi
-[[ -s "$pending/textfox/content-config.css" ]] || fail "Missing stylesheet: content-config.css"
 if $managed && path_exists "$package/content-config.css"; then
   [[ -f "$package/content-config.css" && ! -L "$package/content-config.css" ]] || fail "Expected regular content-config.css"
   cp -- "$package/content-config.css" "$pending/textfox/content-config.css"
 fi
 
 for name in userChrome.css userContent.css; do
-  [[ -f "$pending/textfox/$name" ]] || fail "Missing stylesheet: $name"
   if ! path_exists "$chrome/$name"; then
     write_entry_point "$name" > "$pending/$name"
   fi

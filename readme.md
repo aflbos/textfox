@@ -98,7 +98,11 @@ em `about:config` e reinicie o Waterfox.
 >
 >   O script valida o registro do Sine antes de trocar os arquivos. Ele instala
 >   o mod em `chrome\sine-mods\textfox-waterfox`, desliga as atualizações
->   automáticas para essa cópia e desabilita o textfox original, se estiver ativo.
+>   automáticas para essa cópia e ativa o mod na primeira instalação.
+>   Atualizar ou reinstalar uma versão anterior preserva o estado de ativação
+>   registrado pelo Sine. Se o mod estiver desativado, reative-o pelo painel
+>   quando desejar. O instalador só desabilita o textfox original quando
+>   a cópia local fica ativa.
 >   Nas atualizações, o script mantém o `chrome\config.css` editado e
 >   substitui as cópias que ainda correspondem ao padrão registrado. Na
 >   primeira atualização de uma instalação antiga, o script conserva o

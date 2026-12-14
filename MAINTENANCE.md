@@ -146,6 +146,20 @@ repeat focus, selection and drag checks. Restore personal settings afterwards.
 Record OS, reader and browser versions, failures and untested steps in the release notes.
 The automated checks sample specific states and cannot certify the whole UI.
 
+## Package inventory
+
+The Bash and local Sine installers check the staged distribution before
+restoring personal overrides. A missing or zero-byte file listed in
+`chrome/required-files.txt` stops installation before the active package
+is moved. If that happens, obtain a complete checkout or extract the
+verified ZIP again. The inventory checks presence and size. Use the release
+checksum to verify the bytes.
+
+When adding, moving or removing assets, keep one path per file relative to
+`chrome/`, sorted by name, excluding the inventory itself. The first line
+is the number of paths. The Node contract checks imports, icons and scripts.
+The release builder compares the entire list with the committed archive.
+
 ## Release procedure
 
 1. Review changes to privileged scripts and the [compatibility matrix](#compatibility-matrix).

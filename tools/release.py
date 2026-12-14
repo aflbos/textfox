@@ -55,10 +55,18 @@ def main():
     payload = archive(commit)
     with ZipFile(BytesIO(payload)) as package:
         version = json.loads(package.read("textfox/theme.json"))["version"]
-        for file in ["chrome/userChrome.css", "chrome/userContent.css", "preferences.json",
-                     "tf-install.sh", "tools/install-sine.ps1", "LICENSE", "misc/waterfox-tree-tabs.png",
-                     "misc/vertical-tabs.png", "misc/horizontal-tabs.png"]:
-            package.getinfo("textfox/" + file)
+        prefix = "textfox/chrome/"
+        inventory = prefix + "required-files.txt"
+        count, *files = package.read(inventory).decode().splitlines()
+        actual = sorted(name[len(prefix):] for name in package.namelist()
+                        if name.startswith(prefix) and name != inventory)
+        if count != str(len(files)) or files != actual:
+            raise ValueError("chrome/required-files.txt does not match the committed package")
+        for file in [*("chrome/" + path for path in files), "preferences.json", "user.js",
+                     "tf-install.sh", "tf-uninstall.sh", "tools/profile-installer.sh", "tools/install-sine.ps1",
+                     "LICENSE", "misc/waterfox-tree-tabs.png", "misc/vertical-tabs.png", "misc/horizontal-tabs.png"]:
+            if not package.getinfo("textfox/" + file).file_size:
+                raise ValueError(f"Empty release file: {file}")
     digest = sha256(payload).hexdigest()
     manifest = dict(commit=commit, version=version, sha256=digest, file="textfox.zip")
     artifacts = {"textfox.zip": payload, "SHA256SUMS": f"{digest}  textfox.zip\n".encode(),

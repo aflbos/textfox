@@ -21,6 +21,20 @@ const content = imports(manifest.style.content);
 const styles = [...css.values()].join("\n");
 const matches = (source, pattern) => new Set([...source.matchAll(pattern)].map(match => match[1]));
 
+test("installer inventory covers CSS imports, local icons and Sine scripts", () => {
+  const [count, ...files] = read("chrome/required-files.txt").trimEnd().split(/\r?\n/);
+  const required = new Set(files);
+  assert.equal(count, String(required.size));
+  assert.equal(required.size, files.length);
+  for (const file of files) {
+    assert.match(file, /^(?:(?:icons|content)\/)?[A-Za-z0-9_-][A-Za-z0-9_.-]*$/);
+    assert.ok(read("chrome/" + file).length, file);
+  }
+  for (const path of css.keys()) assert.ok(required.has(path.slice("chrome/".length)), path);
+  for (const path of matches(styles, /url\("\.\/(icons\/[^"]+)"\)/g)) assert.ok(required.has(path), path);
+  for (const path of Object.keys(manifest.scripts.chrome)) assert.ok(required.has(path), path);
+});
+
 test("entry points preserve override order and optional preset isolation", () => {
   assert.deepEqual(chrome.slice(-3), ["defaults.css", "sine.css", "config.css"]);
   assert.deepEqual(content.slice(-2), ["defaults.css", "content-config.css"]);
