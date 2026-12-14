@@ -1,10 +1,69 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
 import { test } from "node:test";
 
 const require = createRequire(import.meta.url);
 const { buildTreeTracks, planMove, canMoveTree, canAttach } = require("../chrome/tab-move-menu.uc.js");
 const { blockPlacement, gridOffset, supportsTreeDrop } = require("../chrome/tab-drop-position.uc.js");
+
+test("only the latest favicon request can replace or clear the cached icon", async () => {
+  let notify, unload, decoration;
+  const requests = [];
+  const tab = {
+    pinned: true, isConnected: true,
+    linkedBrowser: {currentURI: {spec: "https://example.test", schemeIs: () => true}},
+    getAttribute: () => "data:image/png;base64,AA==",
+    querySelector: () => ({naturalWidth: 16}),
+    setAttribute() {}, removeAttribute() {},
+    style: {
+      setProperty(key, value) { decoration = value; },
+      removeProperty() { decoration = undefined; },
+    },
+  };
+  const modules = {
+    PrivateBrowsingUtils: {isWindowPrivate: () => false},
+    PlacesUtils: {
+      favicons: {getFaviconForPage: () => new Promise(resolve => requests.push(resolve))},
+      observers: {addListener(types, handler) { notify = handler; }, removeListener() {}},
+    },
+    getMozRemoteImageURL: data => data,
+  };
+  const window = {
+    devicePixelRatio: 1, addEventListener() {}, addUnloadListener(fn) { unload = fn; },
+    gBrowser: {
+      tabs: [tab], getTabForBrowser() {}, addTabsProgressListener() {}, removeTabsProgressListener() {},
+      tabContainer: {hasAttribute: () => false, setAttribute() {}, removeAttribute() {}, addEventListener() {}},
+    },
+  };
+  vm.runInNewContext(readFileSync(new URL("../chrome/pinned-favicons.uc.js", import.meta.url), "utf8"),
+    {window, AbortController, CSS: {escape: s => s}, ChromeUtils: {importESModule: () => modules}});
+  const refresh = () => notify([{url: tab.linkedBrowser.currentURI.spec}]);
+  const settle = async icon => {
+    requests.shift()(icon);
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  const hd = {width: 64, dataURI: {spec: "data:image/png;base64,AA=="}};
+  for (const missing of [null, {...hd, width: 16}]) {
+    await settle(hd);
+    assert.ok(decoration);
+    refresh();
+    refresh();
+    await settle(null);
+    assert.ok(decoration);
+    await settle(missing);
+    assert.equal(decoration, undefined);
+    refresh();
+  }
+  tab.linkedBrowser.currentURI.spec += "/other";
+  refresh();
+  await settle(hd);
+  assert.equal(decoration, undefined);
+  unload();
+  await settle(hd);
+  assert.equal(decoration, undefined);
+});
 
 test("tree guides join direct children and skip unrelated rows", () => {
   const rows = [

@@ -159,9 +159,18 @@ def luminance(rgb):
 
 def check_toolbar_contrast(execute, focused=False):
     light = {**DARK_THEME, "accentcolor": "#eff4fb", "textcolor": "#374260"}
-    for theme in (light, DARK_THEME):
+    light_tab = {**DARK_THEME, "tab_selected": "#ffffff", "tab_text": "#111111"}
+    mixed = {**DARK_THEME, "toolbar": "#ffffff", "toolbar_text": "#111111",
+             "toolbar_field": "#ffffff", "toolbar_field_text": "#111111"}
+    dark_tab = {**light, "tab_selected": "#151923", "tab_text": "#dee3ed"}
+    explicit = {**mixed, "toolbarColor": "#f2f3f4"}
+    for theme in (light, light_tab, mixed, explicit, dark_tab, DARK_THEME):
         execute(THEME_COLORS, theme)
         samples = execute(PAINTED, focused)
+        if "tab_selected" in theme:
+            fg, bg = samples["selected"]
+            assert fg[:3] == list(bytes.fromhex(theme["tab_text"][1:])), samples
+            assert bg == list(bytes.fromhex(theme["tab_selected"][1:])), samples
         ratios = {}
         for name, (fg, bg) in samples.items():
             assert fg[3] == 255, (name, fg)
@@ -169,7 +178,7 @@ def check_toolbar_contrast(execute, focused=False):
             ratio = (high + 0.05) / (low + 0.05)
             assert ratio >= (3 if name in ("navigation", "focus") else 4.5), (name, theme, samples, ratio)
             ratios[name] = round(ratio, 2)
-        print("PASS painted contrast", theme["accentcolor"], ratios)
+        print("PASS painted contrast", theme.get("tab_selected", theme["accentcolor"]), ratios)
 
 
 def check_colors(execute):

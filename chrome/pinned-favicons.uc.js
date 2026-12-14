@@ -64,17 +64,18 @@
         const icon = await PlacesUtils.favicons.getFaviconForPage(uri, displaySize);
         if (signal.aborted || pending.get(tab) !== request || !tab.isConnected) return;
         const native = tab.querySelector(".tab-icon-image");
-        if (!icon || icon.width < size || icon.width <= native?.naturalWidth) return;
+        if (!icon || icon.width < size || icon.width <= native?.naturalWidth) return clear(tab);
         data = icon.dataURI.spec;
       }
-      if (!data.startsWith("data:image/")) return;
+      if (!data.startsWith("data:image/")) return clear(tab);
 
       // Let Gecko re-encode cached website images outside the browser UI process.
       const safeURL = getMozRemoteImageURL(data, { size: displaySize });
       tab.style.setProperty("--textfox-pinned-favicon", `url(${CSS.escape(safeURL)})`);
       tab.setAttribute("textfox-hd-favicon", "");
     } catch {
-      // Browsing history or icon decoding can be unavailable. Keep the browser's icon.
+      // A late failure must not clear a newer icon or touch an unloaded tab.
+      if (!signal.aborted && pending.get(tab) === request && tab.isConnected) clear(tab);
     }
   }
 

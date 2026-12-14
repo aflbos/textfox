@@ -55,8 +55,23 @@ def check_profile(work, profile, execute):
     corrupt = package(work / "corrupt", "v3")
     (corrupt / "userContent.css").write_bytes(b"/* bad checksum */\n")
 
+    # Force a failure between the two safe-stream commits, using real Gecko files.
+    hook = "publish(change.output, change.stillOwned);"
+    script = installer_script(first)
+    assert script.count(hook) == 1
+    interrupted = script.replace(hook, """
+        if (change.destination.leafName === "userContent.css") throw Error("test interruption");
+    """ + hook)
+    for _ in range(2):
+        result = execute(interrupted)
+        assert not result["restarts"] and "test interruption" in str(result["messages"]), result
+        assert not (chrome / "userChrome.css").exists()
+        assert (chrome / "userContent.css").read_bytes() == b"/* Textfox Nix: pending stylesheet */\n"
+    print("PASS repeated second-publication failures leave no active first sheet")
+
     result = install(first)
     assert result["restarts"] == 1 and not result["messages"], result
+    assert not list(chrome.glob(".textfox-nix-*.pending"))
     check_stylesheets(first)
     print(f"PASS fresh profile with byte-exact CSS (Gecko {result['version']})")
 
@@ -73,16 +88,28 @@ def check_profile(work, profile, execute):
     published.write_bytes((first / "userChrome.css").read_bytes())
     print("PASS stale publication marker cannot authorize overwriting a later empty edit")
 
+    for name in STYLESHEETS:
+        stale = chrome / f".textfox-nix-{name}.pending"
+        stale.mkdir()
+        sheet = chrome / name
+        sheet.write_bytes(b"")
+        result = install(second)
+        assert result["messages"] and not result["restarts"] and not stale.exists(), result
+        assert sheet.read_bytes() == b""
+        sheet.write_bytes((first / name).read_bytes())
+        check_stylesheets(first)
+    print("PASS empty edits before recovery survive stale markers on either sheet")
+
     # Simulate a crash after reserving an entry but before safe-stream finish.
     reserved = chrome / "userContent.css"
     marker = chrome / ".textfox-nix-userContent.css.pending"
     marker.mkdir()
-    reserved.write_bytes(b"")
+    reserved.write_bytes(b"/* Textfox Nix: pending stylesheet */\n")
     result = install(first)
     assert result["restarts"] == 1 and not result["messages"], result
     assert not marker.exists()
     check_stylesheets(first)
-    print("PASS interrupted initial write resumes from an empty reservation")
+    print("PASS interrupted initial write resumes from an exact placeholder")
 
     pair = chrome / ".textfox-nix-pair.pending"
     pair.mkdir()

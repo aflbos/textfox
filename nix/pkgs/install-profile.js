@@ -67,16 +67,17 @@ function installTextfoxProfile(storePath) {
       return;
     }
 
-    // Reserve an empty destination exclusively, then stream the CSS into a
-    // sibling temporary file. Only a marked, still-empty reservation can resume.
+    // An empty file can also be an intentional edit after a crash. Require
+    // both a marker and an exact, inert placeholder to resume a first write.
+    const placeholder = "/* Textfox Nix: pending stylesheet */\n";
     function reserved(file, marker) {
       return fileType(marker, item => item.isDirectory()) === "expected" &&
-        fileType(file, item => item.isFile()) === "expected" && file.fileSize === 0;
+        fileType(file, item => item.isFile()) === "expected" && file.fileSize === placeholder.length &&
+        read(file, (_, binary) => binary.readBytes(placeholder.length)) === placeholder;
     }
 
     // A crash after finish() can leave a pending marker next to published
-    // CSS. Retire it even on a no-op or conflict, before a later user edit
-    // can turn that file into what looks like an empty reservation.
+    // CSS. Retire it even on a no-op or a conflict with an edited file.
     const destinations = names.map(name => {
       const destination = chrome.clone();
       destination.append(name);
@@ -85,7 +86,7 @@ function installTextfoxProfile(storePath) {
       const markerType = fileType(marker, file => file.isDirectory());
       if (markerType === "conflict") throw new Error("Invalid reservation for " + name);
       const type = fileType(destination, file => file.isFile());
-      if (markerType === "expected" && type === "expected" && destination.fileSize > 0) {
+      if (markerType === "expected" && type === "expected" && !reserved(destination, marker)) {
         marker.remove(false);
       }
       return { name, destination, type, marker, markerType };
@@ -141,7 +142,11 @@ function installTextfoxProfile(storePath) {
           marker.remove(false);
           throw error;
         }
-        output.close();
+        try {
+          stage(output, Array.from(placeholder, c => c.charCodeAt(0)));
+        } finally {
+          output.close();
+        }
       }
       const stillOwned = () => {
         if (fileType(chrome, file => file.isDirectory()) !== "expected") return false;
@@ -171,12 +176,20 @@ function installTextfoxProfile(storePath) {
       }
     } catch (error) {
       for (const change of updates) change.output?.close();
-      for (const { published, destination, next, original } of updates) {
-        if (!published || !original) continue;
+      for (const { published, destination, next, original, marker } of updates) {
+        if (!published) continue;
         // Never roll back over another writer's changes.
         const unchanged = () => fileType(chrome, item => item.isDirectory()) === "expected" &&
           fileType(destination, item => item.isFile()) === "expected" && managedDigest(destination) === next;
         if (!unchanged()) continue;
+        if (!original) {
+          // A fresh install had no previous sheet. Undo only our publication.
+          if (fileType(marker, file => file.isDirectory()) === "expected" && unchanged()) {
+            destination.remove(false);
+            marker.remove(false);
+          }
+          continue;
+        }
         const rollback = FileUtils.openSafeFileOutputStream(destination);
         try {
           stage(rollback, original);

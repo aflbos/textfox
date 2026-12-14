@@ -168,8 +168,16 @@ tab-group {
   background-color: color-mix(in srgb, currentColor 12%, transparent) !important;
 }
 
-:root[lwtheme] .tabbrowser-tab[visuallyselected] > .tab-stack > .tab-background {
+/* Keep Gecko's selected background when the theme supplies a color pair. */
+:root[lwtheme]:not([style*="--tab-background-color-selected:"], [style*="--toolbar-background-color:"])
+  .tabbrowser-tab[visuallyselected] > .tab-stack > .tab-background {
   background-color: color-mix(in srgb, var(--lwt-text-color, CanvasText) 12%, var(--tf-bg)) !important;
+}
+
+/* When only toolbar text is specified, Gecko can inherit it onto a dark frame. */
+:root[lwtheme][style*="--toolbar-text-color:"]:not([style*="--toolbar-background-color:"], [style*="--tab-selected-textcolor:"])
+  #tabbrowser-tabs .tabbrowser-tab[visuallyselected] .tab-label {
+  color: var(--lwt-text-color, CanvasText) !important;
 }
 
 /* The active tab keeps a thicker edge even while another tab is hovered. */
@@ -187,6 +195,11 @@ tab-group {
 #tabbrowser-tabs[tablist-has-focus] .tablist-keyboard-focus > .tab-stack > .tab-background {
   outline: 2px dashed var(--focus-outline-color, currentColor) !important;
   outline-offset: -5px !important;
+}
+
+:root[lwtheme]:is([style*="--tab-background-color-selected:"], [style*="--toolbar-background-color:"])
+  #tabbrowser-tabs .tabbrowser-tab[visuallyselected] > .tab-stack > .tab-background {
+  outline-color: var(--tab-selected-textcolor, var(--toolbar-text-color, currentColor)) !important;
 }
 
 #textfox-tab-drop-position:not([hidden]) {

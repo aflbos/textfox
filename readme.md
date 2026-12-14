@@ -275,10 +275,13 @@ the wrapper. Put additional rules in `textfox.extraUserChrome` and
 
 On first installation the wrapper reserves each missing file exclusively
 and publishes its contents through a safe output stream. A retry can finish
-an empty reservation with its matching `.textfox-nix-<filename>.pending`
-directory. Nonempty stylesheets retire stale markers even when the version is unchanged. Unmarked empty files and local edits are preserved.
+a reservation only if the exact placeholder comment and its matching
+`.textfox-nix-<filename>.pending` directory both remain. Empty files are
+preserved even with a marker. For an old empty reservation, review the
+conflict and move the file aside with Firefox closed to allow installation.
 Both updates are staged before publication. If the second rename fails,
-AutoConfig attempts to restore the previous managed sheet. A
+AutoConfig attempts to restore the previous managed sheet or remove its
+unchanged first publication on a fresh install. A
 `.textfox-nix-pair.pending` directory identifies an interrupted pair for
 reconciliation at startup. A conflict with local edits still stops the update.
 
