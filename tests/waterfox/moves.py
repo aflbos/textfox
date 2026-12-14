@@ -1,23 +1,20 @@
 """Waterfox moves checks."""
 
-from . import ROOT, wait_for
+from . import DRAG_EVENTS, chrome_script, wait_for
 
 
 def check_tab_drop_position(execute, orientation):
-    execute((ROOT / "chrome/tab-drop-position.uc.js").read_text(encoding="utf-8"))
+    execute(chrome_script("tab-drop-position"))
     started = execute("""
 const first = gBrowser.selectedTab;
 const second = gBrowser.addTrustedTab("about:blank", { skipAnimation: true });
 const third = gBrowser.addTrustedTab("about:blank", { skipAnimation: true });
-const transfer = new DataTransfer();
+""" + DRAG_EVENTS + """
 const eventAt = (type, tab, offset, shiftKey = false) => {
   const r = tab.getBoundingClientRect();
   const x = Math.round(r.left + r.width * offset);
   const y = Math.round(r.top + r.height * offset);
-  return new DragEvent(type, {
-    bubbles: true, cancelable: true, dataTransfer: transfer, clientX: x, clientY: y, shiftKey,
-    screenX: window.mozInnerScreenX + x, screenY: window.mozInnerScreenY + y,
-  });
+  return dragEvent(type, x, y, shiftKey);
 };
 first.dispatchEvent(eventAt("dragstart", first, 0.9));
 transfer.dropEffect = "move";
@@ -206,15 +203,14 @@ const [start, first, second, end] = Array.from({ length: 4 }, () =>
 );
 const group = gBrowser.addTabGroup([first, second], { insertBefore: first });
 const source = forward ? start : end;
-const transfer = new DataTransfer();
+""" + DRAG_EVENTS + """
 const boxes = new Map([source, first, second].map(tab => [tab, tab.getBoundingClientRect()]));
 const eventAt = (type, tab, fraction) => {
   const rect = boxes.get(tab);
   const vertical = gBrowser.tabContainer.verticalMode;
   const x = Math.round(rect.left + rect.width * (vertical ? 0.5 : fraction));
   const y = Math.round(rect.top + rect.height * (vertical ? fraction : 0.5));
-  return new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: transfer,
-    clientX: x, clientY: y, screenX: window.mozInnerScreenX + x, screenY: window.mozInnerScreenY + y });
+  return dragEvent(type, x, y);
 };
 window.textfoxTestGroupDrag = { source, first, second, group, tabs: [start, first, second, end], eventAt };
 source.dispatchEvent(eventAt("dragstart", source, 0.5));
@@ -253,7 +249,7 @@ delete window.textfoxTestGroupDrag;
 
 def check_multiselect_moves(execute, orientation):
     # Track both native commands while exercising real multi-selected tabs.
-    script = (ROOT / "chrome/tab-move-menu.uc.js").read_text(encoding="utf-8")
+    script = chrome_script("tab-move-menu")
     result = execute("""
 const selected = gBrowser.selectedTab;
 const original = new Map();
@@ -307,7 +303,7 @@ try {
 
 
 def check_tab_move_menu(execute, orientation):
-    execute((ROOT / "chrome/tab-move-menu.uc.js").read_text(encoding="utf-8"))
+    execute(chrome_script("tab-move-menu"))
     state = execute("""
 const selected = gBrowser.selectedTab;
 const context = window.TabContextMenu;

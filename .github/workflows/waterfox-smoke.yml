@@ -17,13 +17,24 @@ jobs:
   waterfox-smoke:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: '6.7.9'
+            sha256: b528cca5e96a2d9676b021277c1cb632f9e10dbfa27e845866278754e0c8c5b6
+            baseline: true
+          - version: '6.7.10'
+            sha256: e22b00ec2c52b53d8d82791472a0e7d36c82ee8ef88f7aa6c112577453aaaeb7
+            baseline: false
     env:
-      WATERFOX_VERSION: '6.7.9'
-      WATERFOX_SHA256: b528cca5e96a2d9676b021277c1cb632f9e10dbfa27e845866278754e0c8c5b6
+      WATERFOX_VERSION: ${{ matrix.version }}
+      WATERFOX_SHA256: ${{ matrix.sha256 }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - name: Check tab logic and CSS, Nix and Sine contracts
-        run: node --test tests/tab-logic.test.mjs tests/theme-contracts.test.mjs
+      - name: Check syntax and Node contracts
+        if: matrix.baseline
+        run: python3 -B tests/check.py
       - name: Verify release tag and record source revision
         if: startsWith(github.ref, 'refs/tags/')
         run: |
@@ -50,7 +61,7 @@ jobs:
       - name: Check keyboard focus and painted contrast at both scales
         run: python3 -u tests/browser-accessibility.py "$RUNNER_TEMP/waterfox/waterfox"
       - name: Measure tree operations and script retention
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/codex/phase-6-validation'
+        if: matrix.baseline && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/codex/phase-6-validation')
         id: benchmarks
         run: |
           browser="$RUNNER_TEMP/waterfox/waterfox"

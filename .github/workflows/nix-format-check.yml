@@ -6,6 +6,9 @@ on:
     tags: ['v*']
   pull_request:
     branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '17 5 * * 1'
 
 permissions:
   contents: read
@@ -39,6 +42,12 @@ jobs:
         run: |
           firefox=$(nix build --inputs-from . --no-link --print-out-paths nixpkgs#firefox)
           python3 -u tests/browser-accessibility.py "$firefox/bin/firefox"
+          python3 -u tests/nix-profile-gecko.py "$firefox/bin/firefox"
+      - name: Test Firefox ESR compatibility
+        run: |
+          esr=$(nix build --inputs-from . --no-link --print-out-paths nixpkgs#firefox-esr)
+          python3 -u tests/browser-accessibility.py "$esr/bin/firefox"
+          python3 -u tests/nix-profile-gecko.py "$esr/bin/firefox"
       - name: Build the stylesheet package
         run: nix build --no-link --no-update-lock-file --print-build-logs .#default
       - name: Check Nix formatting with nixfmt

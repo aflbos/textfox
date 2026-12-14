@@ -2,7 +2,7 @@
 
 from time import monotonic
 
-from . import ROOT, wait_for
+from . import DRAG_EVENTS, chrome_script, wait_for
 
 
 def check_tree_colors(execute):
@@ -110,15 +110,12 @@ def check_shift_preserves_native_drops(execute):
 const [source, target] = Array.from({ length: 2 }, () =>
   gBrowser.addTrustedTab("about:blank", { skipAnimation: true })
 );
-const transfer = new DataTransfer();
+""" + DRAG_EVENTS + """
 const eventAt = (type, node, offset = 0.5, shiftKey = true) => {
   const box = node.getBoundingClientRect();
   const x = Math.round(box.left + box.width / 2);
   const y = Math.round(box.top + box.height * offset);
-  return new DragEvent(type, {
-    bubbles: true, cancelable: true, dataTransfer: transfer, shiftKey, clientX: x, clientY: y,
-    screenX: window.mozInnerScreenX + x, screenY: window.mozInnerScreenY + y,
-  });
+  return dragEvent(type, x, y, shiftKey);
 };
 try {
   const reachesBrowser = (destination, effect) => {
@@ -159,15 +156,12 @@ def check_shift_drop_requires_parent(execute):
 return (async () => {
 const source = gBrowser.addTrustedTab("about:blank", { skipAnimation: true });
 const target = gBrowser.addTrustedTab("about:blank", { skipAnimation: true });
-const transfer = new DataTransfer();
+""" + DRAG_EVENTS + """
 const eventAt = (type, tab, fraction, shiftKey = true) => {
   const row = window.TreeTabsDnD._getRowBounds(tab);
   const x = Math.round(tab.getBoundingClientRect().left + 10);
   const y = Math.round(row.top + row.height * fraction);
-  return new DragEvent(type, {
-    bubbles: true, cancelable: true, dataTransfer: transfer, shiftKey, clientX: x, clientY: y,
-    screenX: window.mozInnerScreenX + x, screenY: window.mozInnerScreenY + y,
-  });
+  return dragEvent(type, x, y, shiftKey);
 };
 try {
   const original = source._tPos;
@@ -194,7 +188,7 @@ try {
 
 
 def check_collapsed_tree_cues(execute):
-    execute((ROOT / "chrome/tab-move-menu.uc.js").read_text(encoding="utf-8"))
+    execute(chrome_script("tab-move-menu"))
     state = execute("""
 return (async () => {
 const controller = window.SidebarController;
@@ -284,16 +278,13 @@ const [source, root, child, last, next] = Array.from({ length: 5 }, () =>
 );
 gBrowser.TreeTabsService.attachTab(child, root);
 gBrowser.TreeTabsService.attachTab(last, root);
-const transfer = new DataTransfer();
+""" + DRAG_EVENTS + """
 const boxes = [source, root, child].map(tab => tab.getBoundingClientRect());
 const eventAt = (type, index, yOffset, xOffset) => {
   const box = boxes[index];
   const x = Math.round(box.left + box.width * xOffset);
   const y = Math.round(box.top + box.height * yOffset);
-  return new DragEvent(type, {
-    bubbles: true, cancelable: true, dataTransfer: transfer, clientX: x, clientY: y,
-    screenX: window.mozInnerScreenX + x, screenY: window.mozInnerScreenY + y,
-  });
+  return dragEvent(type, x, y);
 };
 window.textfoxTestTree = { source, root, child, last, next, eventAt };
 source.dispatchEvent(eventAt("dragstart", 0, 0.5, 0.3));
@@ -347,13 +338,12 @@ const [parent, child, outside] = Array.from({ length: 3 }, () =>
 );
 const tree = gBrowser.TreeTabsService;
 tree.attachTab(child, parent);
-const transfer = new DataTransfer();
+""" + DRAG_EVENTS + """
 const send = (type, tab, fraction) => {
   const box = tab.getBoundingClientRect();
   const x = Math.round(box.left + box.width / 2);
   const y = Math.round(box.top + box.height * fraction);
-  tab.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: transfer,
-    clientX: x, clientY: y, screenX: window.mozInnerScreenX + x, screenY: window.mozInnerScreenY + y }));
+  tab.dispatchEvent(dragEvent(type, x, y));
 };
 try {
   send("dragstart", child, 0.5);
@@ -383,13 +373,12 @@ const grandchild = rows.at(-1);
 const tree = gBrowser.TreeTabsService;
 for (let i = 1; i < rows.length; i++) tree.attachTab(rows[i], rows[i - 1]);
 const boxes = new Map([...rows, target, after].map(tab => [tab, tab.getBoundingClientRect()]));
-const transfer = new DataTransfer();
+""" + DRAG_EVENTS + """
 const eventAt = (type, tab, offset, shiftKey = false) => {
   const box = boxes.get(tab);
   const x = Math.round(box.left + box.width * 0.4);
   const y = Math.round(box.top + box.height / 2) + offset;
-  return new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: transfer,
-    clientX: x, clientY: y, screenX: window.mozInnerScreenX + x, screenY: window.mozInnerScreenY + y, shiftKey });
+  return dragEvent(type, x, y, shiftKey);
 };
 window.textfoxTestParentDrag = { parent, child, grandchild, target, after, rows, eventAt, boxes };
 parent.dispatchEvent(eventAt("dragstart", parent, 0));

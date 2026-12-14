@@ -1,6 +1,6 @@
 """Waterfox pinned checks."""
 
-from . import ROOT, wait_for
+from . import DRAG_EVENTS, chrome_script, wait_for
 
 
 # Size the clipping ancestor as well as the grid. A narrow native sidebar
@@ -133,7 +133,7 @@ if (controller.sidebarMain.expanded) controller.handleToolbarButtonClick();
 
 
 def check_pinned_favicon_cache(execute):
-    execute((ROOT / "chrome/pinned-favicons.uc.js").read_text(encoding="utf-8"))
+    execute(chrome_script("pinned-favicons"))
     execute("""
 const controller = window.SidebarController;
 if (!controller.sidebarMain.expanded) controller.handleToolbarButtonClick();
@@ -238,17 +238,13 @@ return gBrowser.tabContainer.isContainerVerticalPinnedGrid(pins[0])
         execute("""
 const drag = window.textfoxTestPins;
 const [first] = drag.pins;
-const transfer = new DataTransfer();
+""" + DRAG_EVENTS + """
 drag.boxes = drag.pins.map(tab => tab.getBoundingClientRect());
 drag.eventAt = (type, index) => {
   const box = drag.boxes[index];
   const x = Math.round(box.left + box.width / 2);
   const y = Math.round(box.top + box.height / 2);
-  return new DragEvent(type, {
-    bubbles: true, cancelable: true, dataTransfer: transfer, clientX: x, clientY: y,
-    shiftKey: type !== "dragstart",
-    screenX: window.mozInnerScreenX + x, screenY: window.mozInnerScreenY + y,
-  });
+  return dragEvent(type, x, y, type !== "dragstart");
 };
 first.dispatchEvent(drag.eventAt("dragstart", 0));
 transfer.dropEffect = "move";

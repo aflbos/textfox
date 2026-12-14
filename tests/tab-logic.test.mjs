@@ -5,8 +5,45 @@ import vm from "node:vm";
 import { test } from "node:test";
 
 const require = createRequire(import.meta.url);
-const { buildTreeTracks, planMove, canMoveTree, canAttach } = require("../chrome/tab-move-menu.uc.js");
-const { blockPlacement, gridOffset, supportsTreeDrop } = require("../chrome/tab-drop-position.uc.js");
+const { buildTreeTracks, planMove, canMoveTree, canAttach, supports, canMoveFlat } = require("../chrome/tab-move-menu.uc.js");
+const { blockPlacement, gridOffset, missingDropMethods, indicatorLine, lineMask, slotBounds } =
+  require("../chrome/tab-drop-position.uc.js");
+const supportsTreeDrop = (drag, tree) => missingDropMethods(drag, tree).length === 0;
+
+test("indicator clips the span and clamps the edge in both directions", () => {
+  const view = {left: 10, right: 110, top: 20, bottom: 80};
+  const item = {left: 5, right: 55, top: 30, bottom: 90};
+  assert.deepEqual(indicatorLine(item, view, true, false, false, false), {start: 10, end: 55, edge: 80});
+  assert.deepEqual(indicatorLine(item, view, true, true, true, true), {start: 10, end: 110, edge: 30});
+  assert.deepEqual(indicatorLine(item, view, false, false, true), {start: 30, end: 80, edge: 10});
+  assert.deepEqual(indicatorLine(item, view, false, true, true), {start: 30, end: 80, edge: 55});
+  assert.equal(indicatorLine({...item, left: 120}, view, true), null);
+  assert.equal(indicatorLine(item, {...view, right: 10}, false), null);
+});
+
+test("pinned slots undo animation transforms and mirror only the horizontal axis", () => {
+  const item = {left: 60, top: 30, width: 20, height: 10};
+  const transform = {m41: 5, m42: -3};
+  const offset = {column: -1, row: 2};
+  assert.deepEqual(slotBounds(item, transform, offset, false), {left: 35, right: 55, top: 53, bottom: 63});
+  assert.deepEqual(slotBounds(item, transform, offset, true), {left: 75, right: 95, top: 53, bottom: 63});
+});
+
+test("indicator mask cuts out only the intersecting part of the dragged frame", () => {
+  const frame = {left: 20, right: 40, top: 10, bottom: 30};
+  assert.equal(lineMask(frame, true, 0, 10, 50), "none");
+  assert.equal(lineMask(frame, false, 25, 31, 50), "none");
+  assert.match(lineMask(frame, true, 15, 10, 50), /to right, currentColor 10px, transparent 10px 30px/);
+  assert.match(lineMask(frame, false, 25, 15, 40), /to bottom, currentColor 0px, transparent 0px 15px/);
+});
+
+test("independent capabilities do not require a full tree service", () => {
+  const fn = () => {};
+  assert.ok(supports("guides", null, {getParent: fn, getAncestors: fn}));
+  assert.ok(supports("toggle", {_isEnabled: fn}, {toggleCollapsed: fn}));
+  assert.ok(canMoveFlat({moveTabsBefore: fn, moveTabsAfter: fn}));
+  assert.equal(canMoveFlat({moveTabsBefore: fn}), false);
+});
 
 test("missing favicon capabilities are named only when diagnostics are enabled", () => {
   const source = readFileSync(new URL("../chrome/pinned-favicons.uc.js", import.meta.url), "utf8");
@@ -140,7 +177,7 @@ test("a missing Waterfox capability only disables dependent operations", () => {
   const methods = names => Object.fromEntries(names.split(" ").map(name => [name, () => {}]));
   const drag = methods("_isEnabled _getLogicalTab _syncSubtreeStripPosition getAttachTarget " +
     "_placementBetween _isDropIntoPinnedArea _previewDropPlacement _dropElementContainsAnyTab");
-  const tree = methods("getParent getChildren getAncestors getRootTabs getDescendants moveTabSubtree " +
+  const tree = methods("toggleCollapsed getParent getChildren getAncestors getRootTabs getDescendants moveTabSubtree " +
     "_getStateForTab _wouldExceedMaxDepth attachTab");
   for (const check of [canMoveTree, canAttach, supportsTreeDrop]) {
     assert.equal(check(drag, tree), true);
@@ -149,6 +186,9 @@ test("a missing Waterfox capability only disables dependent operations", () => {
   }
   const move = "_isEnabled _getLogicalTab _syncSubtreeStripPosition ";
   const dependencies = new Map([
+    [supports.bind(null, "toggle"), "_isEnabled toggleCollapsed"],
+    [supports.bind(null, "guides"), "getParent getAncestors"],
+    [supports.bind(null, "colors"), "_isEnabled _getLogicalTab getAncestors getChildren getParent"],
     [canMoveTree, move + "getParent getChildren getRootTabs moveTabSubtree"],
     [canAttach, move + "getParent getDescendants _getStateForTab _wouldExceedMaxDepth attachTab"],
     [supportsTreeDrop, "getAttachTarget _placementBetween _isEnabled _getLogicalTab _isDropIntoPinnedArea " +

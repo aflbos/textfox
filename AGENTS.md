@@ -25,17 +25,19 @@ Run these checks for the paths you change. The browser tests use disposable offl
 ```sh
 bash tests/profile-installer.sh
 bash tests/nix-bundle.sh
-node --test tests/nix-profile.test.mjs tests/tab-logic.test.mjs tests/theme-contracts.test.mjs
+python3 -B tests/check.py
 python3 tests/waterfox-chrome.py --smoke /path/to/waterfox
 python3 tests/nix-profile-gecko.py /path/to/firefox
 python3 tests/nix-wrapper.py /path/to/wrapped/firefox
 python3 tests/sine-panel.py /path/to/waterfox /path/to/trusted/chrome
+python3 tests/browser-accessibility.py /path/to/browser
 python3 tests/waterfox-benchmark.py /path/to/waterfox
+python3 tests/waterfox-memory.py --extended /path/to/waterfox
 nix build --impure --no-link --print-build-logs --file tests/home-manager.nix
 nix flake check --no-update-lock-file --print-build-logs
 ```
 
-Run Python with assertions enabled. The benchmark prepares up to 500 tabs in batches and reports setup time separately. Omit `--smoke` to run the full Waterfox UI suite. Run `./tests/sine-installer.ps1` on Windows in Windows PowerShell or PowerShell 7. See the [GitHub Actions workflows](.github/workflows) for the Nix build checks and browser version used in CI.
+See [contributor checks](MAINTENANCE.md#contributor-checks) for prerequisites and [benchmarks](MAINTENANCE.md#performance) for JSON reports. Run Python with assertions enabled. The benchmark prepares up to 500 tabs in batches and reports setup time separately. Omit `--smoke` to run the full Waterfox UI suite. Run `./tests/sine-installer.ps1` on Windows in Windows PowerShell or PowerShell 7. See the [GitHub Actions workflows](.github/workflows) for the Nix build checks and browser version used in CI.
 
 ## Architecture
 

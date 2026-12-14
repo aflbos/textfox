@@ -9,9 +9,9 @@
     "getParent", "getChildren", "getAncestors", "getDescendants",
     "_getStateForTab", "_wouldExceedMaxDepth",
   ];
-  function supportsTreeDrop(drag, tree) {
-    return treeDragMethods.every(name => typeof drag?.[name] === "function") &&
-      treeMethods.every(name => typeof tree?.[name] === "function");
+  function missingDropMethods(drag, tree) {
+    return treeDragMethods.filter(key => typeof drag?.[key] !== "function")
+      .concat(treeMethods.filter(key => typeof tree?.[key] !== "function"));
   }
 
   function blockPlacement(sourceIndex, first, last, group) {
@@ -33,8 +33,48 @@
     };
   }
 
+  // Geometry uses viewport coordinates. No browser services or DOM reads here.
+  function lineMask(bounds, vertical, edge, start, end) {
+    const nearEdge = vertical ? bounds.top : bounds.left;
+    const farEdge = vertical ? bounds.bottom : bounds.right;
+    const coverStart = Math.max(start, vertical ? bounds.left : bounds.top);
+    const coverEnd = Math.min(end, vertical ? bounds.right : bounds.bottom);
+    if (edge + 1.5 <= nearEdge || edge - 1.5 >= farEdge || coverEnd <= coverStart) {
+      return "none";
+    }
+
+    // The native tab may be in a different stacking context. Cut the line
+    // out behind its painted frame so it remains visible in the gutters.
+    const from = `${coverStart - start}px`;
+    const to = `${coverEnd - start}px`;
+    const direction = vertical ? "to right" : "to bottom";
+    return `linear-gradient(${direction}, currentColor ${from}, transparent ${from} ${to}, currentColor ${to})`;
+  }
+
+  function slotBounds(item, transform, offset, rtl) {
+    const left = item.left - transform.m41 + offset.column * item.width * (rtl ? -1 : 1);
+    const top = item.top - transform.m42 + offset.row * item.height;
+    return { left, top, right: left + item.width, bottom: top + item.height };
+  }
+
+  function indicatorLine(destination, viewport, vertical, rtl, before, rowBreak) {
+    const drawBefore = vertical ? before : before !== rtl;
+    const targetEdge = vertical
+      ? (drawBefore ? destination.top : destination.bottom)
+      : (drawBefore ? destination.left : destination.right);
+    const span = rowBreak ? viewport : destination;
+    const start = vertical ? Math.max(span.left, viewport.left) : Math.max(span.top, viewport.top);
+    const end = vertical ? Math.min(span.right, viewport.right) : Math.min(span.bottom, viewport.bottom);
+    const axisStart = vertical ? viewport.top : viewport.left;
+    const axisEnd = vertical ? viewport.bottom : viewport.right;
+    if (end <= start || axisEnd <= axisStart) return null;
+
+    const edge = Math.max(axisStart, Math.min(targetEdge, axisEnd));
+    return { start, end, edge };
+  }
+
   if (typeof window === "undefined") {
-    module.exports = { supportsTreeDrop, blockPlacement, gridOffset };
+    module.exports = { missingDropMethods, blockPlacement, gridOffset, indicatorLine, lineMask, slotBounds };
     return;
   }
 
@@ -132,13 +172,11 @@
     const current = window.TreeTabsDnD;
     if (signal.aborted) return;
     if (treeDnD && treeDnD !== current) restoreTreeHandlers();
-    if (!supportsTreeDrop(current, window.gBrowser.TreeTabsService) ||
-        typeof dragAndDrop?.getDropEffectForTabDrag !== "function") {
+    const missing = missingDropMethods(current, window.gBrowser.TreeTabsService);
+    if (typeof dragAndDrop?.getDropEffectForTabDrag !== "function") missing.push("getDropEffectForTabDrag");
+    if (missing.length) {
       restoreTreeHandlers();
       if (!warned && current && Services.prefs.getBoolPref("textfox.diagnostics", false)) {
-        const missing = treeDragMethods.filter(key => typeof current[key] !== "function")
-          .concat(treeMethods.filter(key => typeof window.gBrowser.TreeTabsService?.[key] !== "function"));
-        if (typeof dragAndDrop?.getDropEffectForTabDrag !== "function") missing.push("getDropEffectForTabDrag");
         Services.console.logStringMessage("[Textfox] Tree drop missing " + missing.join(", ") +
           ". Using native drag handlers.");
         warned = true;
@@ -337,25 +375,6 @@
 
   if (typeof animateTabMove === "function") dragAndDrop._animateTabMove = keepDropBlocksTogether;
 
-  function maskBehindDraggedTab(dragged, vertical, edge, start, end) {
-    const frame = dragged.querySelector(":scope > .tab-stack > .tab-background") ?? dragged;
-    const bounds = frame.getBoundingClientRect();
-    const nearEdge = vertical ? bounds.top : bounds.left;
-    const farEdge = vertical ? bounds.bottom : bounds.right;
-    const coverStart = Math.max(start, vertical ? bounds.left : bounds.top);
-    const coverEnd = Math.min(end, vertical ? bounds.right : bounds.bottom);
-    if (edge + 1.5 <= nearEdge || edge - 1.5 >= farEdge || coverEnd <= coverStart) {
-      return "none";
-    }
-
-    // The native tab may be in a different stacking context. Cut the line
-    // out behind its painted frame so it remains visible in the gutters.
-    const from = `${coverStart - start}px`;
-    const to = `${coverEnd - start}px`;
-    const direction = vertical ? "to right" : "to bottom";
-    return `linear-gradient(${direction}, currentColor ${from}, transparent ${from} ${to}, currentColor ${to})`;
-  }
-
   function getPinnedSlot(data, target, item, rtl) {
     const index = data.animDropElementIndex;
     const columns = dragAndDrop?._maxTabsPerRow;
@@ -363,12 +382,7 @@
     const offset = gridOffset(index, reference, columns, data.movingTabs);
     if (!offset) return null;
     const transform = new DOMMatrixReadOnly(getComputedStyle(target).transform);
-    const left = item.left - transform.m41 + offset.column * item.width * (rtl ? -1 : 1);
-    const top = item.top - transform.m42 + offset.row * item.height;
-    return {
-      rect: new DOMRect(left, top, item.width, item.height),
-      rowBreak: offset.rowBreak,
-    };
+    return { rect: slotBounds(item, transform, offset, rtl), rowBreak: offset.rowBreak };
   }
 
   function showPosition(dragged, position) {
@@ -392,25 +406,16 @@
       : tabs.arrowScrollbox?.scrollClientRect) ?? tabs.getBoundingClientRect();
     const destination = slot?.rect ?? item;
     const before = position?.before ?? (Boolean(slot) || data.dropBefore);
-    const drawBefore = vertical ? before : before !== rtl;
-    const targetEdge = vertical
-      ? (drawBefore ? destination.top : destination.bottom)
-      : (drawBefore ? destination.left : destination.right);
-    const span = slot?.rowBreak ? viewport : destination;
-    const start = vertical ? Math.max(span.left, viewport.left) : Math.max(span.top, viewport.top);
-    const end = vertical ? Math.min(span.right, viewport.right) : Math.min(span.bottom, viewport.bottom);
-    const axisStart = vertical ? viewport.top : viewport.left;
-    const axisEnd = vertical ? viewport.bottom : viewport.right;
-    if (end <= start) {
-      return false;
-    }
-
-    const edge = Math.max(axisStart, Math.min(targetEdge, axisEnd));
+    const line = indicatorLine(destination, viewport, vertical, rtl, before, slot?.rowBreak);
+    if (!line) return false;
+    const { start, end, edge } = line;
+    const frame = dragged.querySelector(":scope > .tab-stack > .tab-background") ?? dragged;
+    const mask = lineMask(frame.getBoundingClientRect(), vertical, edge, start, end);
     indicator.dataset.axis = vertical ? "vertical" : "horizontal";
     indicator.style.left = `${vertical ? start : edge}px`;
     indicator.style.top = `${vertical ? edge : start}px`;
     indicator.style.setProperty("--textfox-drop-span", `${end - start}px`);
-    indicator.style.maskImage = maskBehindDraggedTab(dragged, vertical, edge, start, end);
+    indicator.style.maskImage = mask;
     return true;
   }
 

@@ -678,7 +678,7 @@ sh tools/firefox-chrome/firefox-live.sh --vanilla nav-bar
 
 ### Test the Waterfox interface
 
-Run `node --test tests/tab-logic.test.mjs tests/theme-contracts.test.mjs`
+Run `python3 -B tests/check.py` from a checkout with the [check prerequisites](MAINTENANCE.md#contributor-checks)
 to check movement decisions, tree guides, Sine metadata and CSS/Nix options
 without a browser. The Home Manager build also compares the generated variables
 with the public defaults after enabling optional settings.
@@ -705,7 +705,6 @@ interfaces in a disposable profile before changing a native command.
 
 See the [benchmark guide](MAINTENANCE.md#performance) for the native/CSS/script
 comparison, multi-window memory runs, JSON reports and CI history.
-
 
 This test uses Python 3.10 or later to load the theme in a temporary offline
 Waterfox profile. It checks toolbar colors with test themes, sidebar expansion,

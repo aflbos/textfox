@@ -5,8 +5,8 @@
 | Target | Coverage | Limits |
 | --- | --- | --- |
 | Waterfox on Windows, Gecko 153.9.0, build 20261205165715 | Local full and smoke runs, horizontal and vertical tabs, tree moves, groups, loading and unloading the three scripts | Headless disposable profiles. The main suite simulates script loading. The separate Sine 2.3.4.1c panel test uses local Git archives. |
-| Waterfox 6.7.9 on Ubuntu 24.04 x86-64 | CI target pinned by archive SHA-256 in [waterfox-smoke.yml](.github/workflows/waterfox-smoke.yml) | Check the workflow result for the revision you intend to install. |
-| Firefox from locked nixpkgs | Linux CI tests the source theme directly and the NixOS wrapper separately | No Waterfox tree or status features. Check the version printed by the job. |
+| Waterfox 6.7.9 and 6.7.10 on Ubuntu 24.04 x86-64 | CI target pinned by archive SHA-256 in [waterfox-smoke.yml](.github/workflows/waterfox-smoke.yml) | Check the workflow result for the revision you intend to install. |
+| Firefox and Firefox ESR from locked nixpkgs | Linux CI tests the source theme directly and the NixOS wrapper separately | No Waterfox tree or status features. Check the version printed by the job. |
 | Bash on Linux and macOS | Profile installer CI, including upgrades and rollback | Local Windows checks use Git Bash. |
 | Windows PowerShell and PowerShell 7 | Local Sine installer regression tests in temporary profiles | Verify the Sine panel separately. |
 | Home Manager and NixOS | Linux CI builds against the flake lock and pinned Home Manager input | CI starts the NixOS module’s wrapped Firefox on Linux, verifies the two digests and checks the second launch. |
@@ -14,6 +14,39 @@
 Read the [API fallback table](readme.md#browser-integration-contracts) after each
 browser upgrade. Record browser build, OS, installation method, theme revision
 and failing scenario in reports. Share only the relevant Textfox diagnostic.
+
+## Contributor checks
+
+From a Git checkout with Python 3.10+, Node.js, Bash and PowerShell installed,
+run the following commands. On Windows use Git Bash for the shell commands
+and substitute `python` for `python3` as needed.
+
+```sh
+python3 -B tests/check.py
+bash tests/profile-installer.sh
+bash tests/nix-bundle.sh
+python3 -B tests/waterfox-chrome.py --smoke /path/to/waterfox
+python3 -B tests/waterfox-chrome.py /path/to/waterfox
+python3 -B tests/browser-accessibility.py /path/to/browser
+python3 -B tests/nix-profile-gecko.py /path/to/browser
+```
+
+The first command parses tracked Python, JavaScript, JSON, Bash and
+PowerShell files without running the installers, then runs every tracked
+Node test. Stage new files before checking them. Nix parsing, formatting and
+build checks run in the Nix workflow. On Windows also run
+`./tests/sine-installer.ps1` in both Windows PowerShell and PowerShell 7.
+
+Both browser workflows run Mondays at 05:17 UTC and support manual dispatch.
+The Waterfox matrix verifies both pinned archives and tests them independently.
+Only 6.7.9 produces the historical benchmark series. Test source CSS and
+AutoConfig against Firefox and Firefox ESR using the same flake lock.
+Keep the Sine scripts independently loadable. Declare tree capabilities
+by operation in `tab-move-menu.uc.js` and drop requirements in
+`tab-drop-position.uc.js`. Test missing methods and geometry in
+`tests/tab-logic.test.mjs` before checking real drags. The shared
+`tests/waterfox/__init__.py` fixture constructs events from client coordinates
+and reads the actual scripts, while each scenario owns its target positions.
 
 ## Distribution recovery and integration checks
 

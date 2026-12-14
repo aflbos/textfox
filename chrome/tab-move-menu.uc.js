@@ -41,19 +41,38 @@
     return names.every(name => typeof object?.[name] === "function");
   }
 
-  const dragMethods = ["_isEnabled", "_getLogicalTab", "_syncSubtreeStripPosition"];
-  const moveMethods = ["getParent", "getChildren", "getRootTabs", "moveTabSubtree"];
+  // Each operation can fall back independently. Resolve against the current
+  // services on use, including after delayed browser startup.
+  const logicalTab = ["_isEnabled", "_getLogicalTab"];
+  const reposition = [...logicalTab, "_syncSubtreeStripPosition"];
+  const contracts = {
+    move: { drag: reposition, tree: ["getParent", "getChildren", "getRootTabs", "moveTabSubtree"] },
+    attach: { drag: reposition, tree: ["getParent", "getDescendants", "_getStateForTab", "_wouldExceedMaxDepth", "attachTab"] },
+    toggle: { drag: ["_isEnabled"], tree: ["toggleCollapsed"] },
+    guides: { drag: [], tree: ["getParent", "getAncestors"] },
+    colors: { drag: logicalTab, tree: ["getAncestors", "getChildren", "getParent"] },
+  };
+  const colorMethods = ["getCustomTabValue", "setCustomTabValue", "deleteCustomTabValue"];
+
+  function supports(operation, drag, tree) {
+    const required = contracts[operation];
+    return hasMethods(drag, ...required.drag) && hasMethods(tree, ...required.tree);
+  }
+
   function canMoveTree(drag, tree) {
-    return hasMethods(drag, ...dragMethods) && hasMethods(tree, ...moveMethods);
+    return supports("move", drag, tree);
   }
 
   function canAttach(drag, tree) {
-    return hasMethods(drag, ...dragMethods) &&
-      hasMethods(tree, "getParent", "getDescendants", "_getStateForTab", "_wouldExceedMaxDepth", "attachTab");
+    return supports("attach", drag, tree);
+  }
+
+  function canMoveFlat(browser) {
+    return hasMethods(browser, "moveTabsBefore", "moveTabsAfter");
   }
 
   if (typeof window === "undefined") {
-    module.exports = { buildTreeTracks, planMove, canMoveTree, canAttach };
+    module.exports = { buildTreeTracks, planMove, canMoveTree, canAttach, supports, canMoveFlat };
     return;
   }
 
@@ -78,7 +97,6 @@
   }
   const ShortcutUtils = optionalModule("resource://gre/modules/ShortcutUtils.sys.mjs", "ShortcutUtils");
   const SessionStore = optionalModule("resource:///modules/sessionstore/SessionStore.sys.mjs", "SessionStore");
-  const colorMethods = ["getCustomTabValue", "setCustomTabValue", "deleteCustomTabValue"];
   const persistColors = hasMethods(SessionStore, ...colorMethods);
   if (Services.prefs.getBoolPref("textfox.diagnostics", false)) {
     if (!persistColors) {
@@ -86,8 +104,8 @@
       Services.console.logStringMessage("[Textfox] Tree color persistence missing " + missing.join(", ") + ".");
     }
     if (window.TreeTabsDnD && !canMoveTree(window.TreeTabsDnD, browser.TreeTabsService)) {
-      const missing = dragMethods.filter(key => typeof window.TreeTabsDnD[key] !== "function")
-        .concat(moveMethods.filter(key => typeof browser.TreeTabsService?.[key] !== "function"));
+      const missing = contracts.move.drag.filter(key => typeof window.TreeTabsDnD[key] !== "function")
+        .concat(contracts.move.tree.filter(key => typeof browser.TreeTabsService?.[key] !== "function"));
       Services.console.logStringMessage("[Textfox] Tree move missing " + missing.join(", ") +
         ". Using native shortcuts.");
     }
@@ -118,7 +136,7 @@
 
   // Waterfox's disclosure button only handles input with the sidebar expanded.
   function canToggle() {
-    return hasMethods(window.TreeTabsDnD, "_isEnabled") && hasMethods(browser.TreeTabsService, "toggleCollapsed");
+    return supports("toggle", window.TreeTabsDnD, browser.TreeTabsService);
   }
 
   function handleCollapsedDisclosure(event) {
@@ -172,7 +190,7 @@
   }
 
   function treeRows(tree, expanded) {
-    if (!tabs.verticalMode || !hasMethods(tree, "getParent", "getAncestors")) return [];
+    if (!tabs.verticalMode || !supports("guides", null, tree)) return [];
     const rows = tabs.visibleTabs.filter(tab => tab.hasAttribute("data-tree-level") &&
       !tab.hasAttribute("data-tree-hidden") && !tab.closing && !tab.pinned);
     const indices = new Map(rows.map((tab, index) => [tab, index]));
@@ -273,7 +291,7 @@
       return planMove(peers, node, direction, true);
     }
 
-    if (!hasMethods(browser, "moveTabsBefore", "moveTabsAfter")) return null;
+    if (!canMoveFlat(browser)) return null;
     const element = tab.splitview || tab;
     const peers = [...new Set(tabs.visibleTabs.filter(other => other.pinned === tab.pinned)
       .map(other => other.splitview || other))];
@@ -334,7 +352,7 @@
         if (tab?.multiselected) return nativeMove.apply(browser, args);
         const drag = window.TreeTabsDnD;
         const supported = tab?.pinned
-          ? hasMethods(browser, "moveTabsBefore", "moveTabsAfter")
+          ? canMoveFlat(browser)
           : canMoveTree(drag, browser.TreeTabsService) && drag._isEnabled(tabs);
         if (!supported) {
           return nativeMove.apply(browser, args);
@@ -389,8 +407,7 @@
     const tab = context?.contextTab;
     const drag = window.TreeTabsDnD;
     if (!persistColors || !tab?.visible || tab.closing || tab.pinned || context.multiselected ||
-        !hasMethods(drag, "_isEnabled", "_getLogicalTab") || !drag._isEnabled(tabs) ||
-        !hasMethods(browser.TreeTabsService, "getAncestors", "getChildren", "getParent")) return null;
+        !supports("colors", drag, browser.TreeTabsService) || !drag._isEnabled(tabs)) return null;
 
     const tree = browser.TreeTabsService;
     const node = drag._getLogicalTab(tab);

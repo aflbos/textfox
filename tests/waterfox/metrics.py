@@ -15,11 +15,6 @@ from . import ROOT
 
 PREFS = {"sidebar.revamp": True, "sidebar.verticalTabs": True,
          "browser.tabs.verticalTabs.tree.enabled": True}
-SCRIPTS = ("tab-move-menu", "tab-drop-position", "pinned-favicons")
-
-
-def script(name):
-    return (ROOT / f"chrome/{name}.uc.js").read_text(encoding="utf-8")
 
 
 def arguments(description, *, memory=False):

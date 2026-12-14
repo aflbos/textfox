@@ -5,7 +5,7 @@ from time import monotonic
 from unittest.mock import patch
 
 from gecko_session import gecko_profile
-from waterfox import ROOT, metrics, pinned, trees
+from waterfox import ROOT, SCRIPTS, chrome_script, metrics, pinned, trees
 
 
 BATCH_SIZE = 25
@@ -20,8 +20,8 @@ def main():
         gecko_profile(args.browser, preferences=metrics.PREFS, theme_dir=ROOT) as (_, _, execute),
     ):
         data = metrics.report(execute, "performance")
-        execute(metrics.script("tab-move-menu"))
-        execute(metrics.script("tab-drop-position"))
+        execute(chrome_script("tab-move-menu"))
+        execute(chrome_script("tab-drop-position"))
         data["drag"] = trees.check_dragged_parent_carries_branch(execute, length=12)
         start = monotonic()
         pinned.check_pinned_favicon_cache(execute)
@@ -39,8 +39,8 @@ def measure(browser, mode, deep, rows):
                        command_timeout=COMMAND_TIMEOUT) as (_, _, execute):
         print(mode, "deep" if deep else "shallow", flush=True)
         if mode == "scripts":
-            for name in metrics.SCRIPTS:
-                source = metrics.script(name)
+            for name in SCRIPTS:
+                source = chrome_script(name)
                 if name == "tab-move-menu":
                     hook = "function paintTreeLines()"
                     assert source.count(hook) == 1

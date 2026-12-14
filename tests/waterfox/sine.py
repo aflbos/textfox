@@ -1,13 +1,12 @@
 """Waterfox sine checks."""
 
-from . import ROOT, wait_for
+from . import SCRIPTS, chrome_script, wait_for
 
 
 def check_missing_tree_methods(execute):
     # Simulate a Waterfox update in the disposable window. Keep the real DOM
     # and native commands, hiding only capabilities required for tree moves.
-    scripts = [(ROOT / f"chrome/{name}.uc.js").read_text(encoding="utf-8")
-               for name in ("tab-drop-position", "tab-move-menu")]
+    scripts = [chrome_script(name) for name in ("tab-drop-position", "tab-move-menu")]
     for enabled, missing in ((False, None), (True, None), (True, "_getLogicalTab"), (True, "_isEnabled")):
         result = execute("""
 const messages = [];
@@ -71,9 +70,9 @@ tabs.addEventListener = function (type, ...args) {
   return state.addEventListener.call(this, type, ...args);
 };
 """)
-    for script in ("tab-move-menu", "tab-drop-position", "pinned-favicons", "pinned-favicons"):
+    for script in (*SCRIPTS, "pinned-favicons"):
         execute("window.textfoxLifecycle.script = arguments[0];", script)
-        execute((ROOT / f"chrome/{script}.uc.js").read_text(encoding="utf-8"))
+        execute(chrome_script(script))
     state = execute("""
 const state = window.textfoxLifecycle;
 const tabs = gBrowser.tabContainer;
@@ -91,7 +90,7 @@ return {
 """)
     assert state == {"before": [3, 1], "shortcuts": True, "tree": True, "menus": True}, state
     execute("window.addUnloadListener = callback => { window.textfoxLifecycle.reload = callback; };")
-    execute((ROOT / "chrome/tab-move-menu.uc.js").read_text(encoding="utf-8"))
+    execute(chrome_script("tab-move-menu"))
     assert execute("""
 const state = window.textfoxLifecycle;
 const reloaded = document.getElementById("textfox-move-tab-back") &&

@@ -4,7 +4,7 @@ from statistics import linear_regression
 from time import monotonic
 
 from gecko_session import gecko_profile
-from waterfox import ROOT, metrics
+from waterfox import ROOT, SCRIPTS, chrome_script, metrics
 
 
 SNAPSHOT = """
@@ -94,7 +94,7 @@ return (async () => {
 
 def main():
     args = metrics.arguments(__doc__, memory=True)
-    source = "\n".join(metrics.script(name) for name in metrics.SCRIPTS)
+    source = "\n".join(chrome_script(name) for name in SCRIPTS)
     cycle = CYCLE.replace("/* scripts */", source)
     with gecko_profile(args.browser, preferences=metrics.PREFS, theme_dir=ROOT, command_timeout=90) as (_, _, execute):
         data = metrics.report(execute, "memory")
