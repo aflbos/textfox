@@ -254,8 +254,11 @@ Dropdowns need labeled, unique values including their default. Each control
 must have a unique property. The checkbox keys and non-default dropdown
 choices must match the distributed `textfox.sine.*` CSS queries.
 
-The Bash and local Sine installers check the staged distribution before
-restoring personal overrides. A missing or zero-byte file listed in
+The Bash and local Sine installers validate the source inventory before
+copying only its listed assets and the inventory itself into the staged
+chrome directory. Unlisted files and folders in the source are skipped,
+including on updates. Both installers recheck the staged distribution
+before restoring personal overrides. A missing or zero-byte file listed in
 `chrome/required-files.txt` stops installation before the active package
 is moved. If that happens, obtain a complete checkout or extract the
 verified ZIP again. Each installer carries a generated SHA-256 digest of the
@@ -281,7 +284,9 @@ points and icons so the Nix bundler can inline and rewrite them.
 Bash uses `sha256sum` or `shasum -a 256`. If a new profile requests
 `user.js`, the installer checks the staged file with `awk` before swapping
 the theme. Keep each required preference on a separate line in the shipped
-double-quoted format. A missing, empty or incomplete file stops the install.
+double-quoted format. Use blank lines or whole-line `//` comments.
+Block comments are unsupported and rejected, even around just one preference.
+A missing, empty or incomplete file stops the install.
 Declining the file or having one already skips this check.
 
 | Channel | Update contract |

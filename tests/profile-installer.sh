@@ -252,6 +252,23 @@ check bash "$release/tf-install.sh" "$profile" </dev/null
 check cmp -s "$config" "$root/personal.css"
 printf 'PASS %s\n' "$scenario"
 
+scenario="Only inventoried assets reach fresh and updated profiles"
+extras="$root/extra-profile"
+mkdir "$extras" "$release/chrome/unlisted"
+for extra in notes.txt content/notes.txt icons/notes.svg unlisted/file.css .textfox-user.js; do
+  printf 'not shipped\n' > "$release/chrome/$extra"
+done
+for stage in install update; do
+  check bash "$release/tf-install.sh" "$extras" <<< n
+  for extra in notes.txt content/notes.txt icons/notes.svg unlisted .textfox-user.js; do
+    check test ! -e "$extras/chrome/textfox/$extra"
+  done
+  for asset in required-files.txt tabs.css icons/tab.svg content/about.css; do
+    check cmp "$release/chrome/$asset" "$extras/chrome/textfox/$asset"
+  done
+done
+printf 'PASS %s\n' "$scenario"
+
 scenario="Incomplete updates leave the active package and both entry points unchanged"
 cp -R "$profile/chrome/textfox" "$root/snapshot"
 inventory="$release/chrome/required-files.txt"
@@ -312,8 +329,14 @@ printf 'PASS %s\n' "$scenario"
 scenario="Invalid optional preferences block publication only when requested"
 fresh="$root/fresh"
 mkdir "$fresh"
-for invalid in empty missing incomplete disabled; do
+for invalid in empty missing incomplete disabled commented partial; do
   case "$invalid" in
+    commented) { printf '/*\n'; cat "$repo/user.js"; printf '\n*/\n'; } > "$release/user.js" ;;
+    partial) sed '/svg.context-properties/i\
+/*
+/svg.context-properties/a\
+*/
+' "$repo/user.js" > "$release/user.js" ;;
     empty) : > "$release/user.js" ;;
     missing) mv "$release/user.js" "$root/empty.js" ;;
     incomplete) grep -v 'svg.context-properties' "$repo/user.js" > "$release/user.js" ;;

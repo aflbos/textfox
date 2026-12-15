@@ -59,6 +59,26 @@ function New-InstallerCopy([string]$Name) {
 
 $original = '{"original":{"homepage":"https://github.com/adriankarlen/textfox","enabled":true},"outro":{"enabled":true,"extra":{"value":7}}}'
 $cases = [ordered]@{
+  "Only inventoried assets reach fresh and updated profiles" = {
+    $profile = New-Profile "extra-files" '{}'
+    $copy = New-InstallerCopy "extra-source"
+    $source = Join-Path (Split-Path -Parent (Split-Path -Parent $copy)) "chrome"
+    $target = Join-Path $profile.Mod "chrome"
+    [void][IO.Directory]::CreateDirectory((Join-Path $source "unlisted"))
+    $extras = @("notes.txt", "content/notes.txt", "icons/notes.svg", "unlisted/file.css", ".textfox-update")
+    foreach ($name in $extras) {
+      [IO.File]::WriteAllText((Join-Path $source $name), "not shipped")
+    }
+    foreach ($stage in "install", "update") {
+      & $copy -ProfilePath $profile.Path
+      foreach ($name in $extras + "unlisted") {
+        Assert-True (!(Test-Path -LiteralPath (Join-Path $target $name))) "$stage copied $name"
+      }
+      foreach ($name in "required-files.txt", "tabs.css", "icons/tab.svg", "content/about.css") {
+        Assert-True ([IO.File]::Exists((Join-Path $target $name))) "$stage missing $name"
+      }
+    }
+  }
   "JSON inválido antes de instalar" = {
     $profile = New-Profile "invalid" '{'
     Assert-Throws { & $installer -ProfilePath $profile.Path } '.+'

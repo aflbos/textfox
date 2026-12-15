@@ -279,6 +279,11 @@ validate_package() {
   local package_path='^((content|icons)/)?[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$'
   local digest canonical=''
   local dir=$1 list="$1/required-files.txt" count name file seen=0 previous='' LC_ALL=C
+  local subdir
+  for subdir in "$dir" "$dir/content" "$dir/icons"; do
+    [[ -d "$subdir" && ! -L "$subdir" ]] || fail "Expected package directory: $subdir"
+  done
+  package_files=()
   [[ -f "$list" && ! -L "$list" && -s "$list" ]] || fail "Missing required-files.txt"
   {
     IFS= read -r count || fail "Invalid required-files.txt"
@@ -293,6 +298,7 @@ validate_package() {
       canonical+="$name"$'\n'
       file="$dir/$name"
       [[ -f "$file" && ! -L "$file" && -s "$file" ]] || fail "Missing or empty package file: $name"
+      package_files+=("$name")
       ((seen += 1))
     done
   } < "$list"
@@ -302,7 +308,22 @@ validate_package() {
 }
 
 prepare_package() {
-  cp -R -- "$repo/chrome" "$pending/textfox"
+  local source="$repo/chrome" target="$pending/textfox" folder name
+  local -a package_files batch
+  # validate_package fills package_files from the same bytes it checks.
+  validate_package "$source"
+  mkdir -- "$target" "$target/content" "$target/icons"
+  cp -P -- "$source/required-files.txt" "$target/"
+  # Batch per directory for portable cp without recursion or GNU --parents.
+  for folder in . content icons; do
+    batch=()
+    for name in "${package_files[@]}"; do
+      if [[ "$folder" == . && "$name" != */* || "$name" == "$folder/"* ]]; then
+        batch+=("$source/$name")
+      fi
+    done
+    if (( ${#batch[@]} )); then cp -P -- "${batch[@]}" "$target/$folder/"; fi
+  done
   validate_package "$pending/textfox"
   printf '%s\n' "$marker" > "$pending/textfox/.textfox-managed"
   cp -- "$pending/textfox/config.css" "$pending/textfox/.textfox-default-config.css"
@@ -339,11 +360,14 @@ prepare_preferences() {
       cp -- "$repo/user.js" "$pending/user.js"
       # Check the staged defaults, never interpret or rewrite a user's existing file.
       awk -F '"' '
+        # The distributed format allows blank lines and whole-line // comments.
+        /^[[:space:]]*($|\/\/)/ { next }
+        /\/\*|\*\// { invalid = 1; next }
         /^[[:space:]]*user_pref[[:space:]]*\([[:space:]]*"[^"]+"[[:space:]]*,/ {
           enabled[$2] = ($3 ~ /^[[:space:]]*,[[:space:]]*true[[:space:]]*\)[[:space:]]*;[[:space:]]*$/)
         }
         END {
-          exit !(enabled["toolkit.legacyUserProfileCustomizations.stylesheets"] &&
+          exit invalid || !(enabled["toolkit.legacyUserProfileCustomizations.stylesheets"] &&
                  enabled["svg.context-properties.content.enabled"] &&
                  enabled["layout.css.has-selector.enabled"])
         }
