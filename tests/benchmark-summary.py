@@ -4,7 +4,7 @@ from datetime import datetime
 import json
 from math import isfinite
 from pathlib import Path
-from statistics import linear_regression
+from statistics import linear_regression, median
 import sys
 
 
@@ -62,6 +62,10 @@ def timing(data, path, median="medianMs", tail="p95Ms"):
 
 
 def validate_performance(data):
+    if "warmup" in data:
+        warmup = section(data, "warmup", "performance")
+        for key, count in (("pairs", 3), ("stablePaints", 5)):
+            require(number(warmup, key, "warmup", integer=True) == count, f"warmup.{key}")
     drag = section(data, "drag", "performance")
     timing(drag, "drag", "dragMedianMs", "dragP95Ms")
     require(number(drag, "dropVerifiedMs", "drag") > 0, "drag.dropVerifiedMs")
@@ -79,6 +83,8 @@ def validate_performance(data):
         path += f" ({depth}/{tabs}/{mode})"
         require(key not in rows, f"duplicate {path}")
         rows[key] = row
+        if "setupSeconds" in row or "warmup" in data:
+            number(row, "setupSeconds", path)
         expected = tabs if mode == "scripts" else 0
         require(number(row, "painted", path, integer=True) == expected, f"{path}.painted")
         require(number(row, "mutationsPerPaint", path) == 0, f"{path}.mutationsPerPaint")
@@ -127,7 +133,7 @@ def validate_memory(data, name, windows, perf):
             require(actual == round(expected, 2), f"{path}.{key} (inconsistent with samples)")
 
 
-def main(directory):
+def read_run(directory):
     perf = load(directory, "performance")
     rows = validate_performance(perf)
     memory = []
@@ -135,6 +141,78 @@ def main(directory):
         data = load(directory, name)
         validate_memory(data, name, windows, perf)
         memory.append(data)
+    return perf, rows, memory
+
+
+def late_slope(data, key):
+    samples = [s for s in data["samples"] if s["cycles"] * 2 >= data["cycles"]]
+    require(len(samples) >= 2, "at least two second-half samples")
+    return linear_regression([s["cycles"] for s in samples],
+                             [s[key] / 2**20 for s in samples]).slope * 100
+
+
+def spread(values):
+    center = median(values)
+    mad = median(abs(v - center) for v in values)
+    return f"{center:.2f} | {mad:.2f} | {min(values):.2f} to {max(values):.2f}"
+
+
+def series(runs):
+    require(len(runs) >= 3, "at least three runs")
+    first, _, reference = runs[0]
+    seen = set()
+    for perf, _, memory in runs:
+        for key in IDENTITY:
+            if key != "run":
+                require(perf[key] == first[key], f"series.{key}")
+        for name, report in zip(("performance", "memory", "extended"), (perf, *memory)):
+            stamp = name, datetime.fromisoformat(report["utc"])
+            require(stamp not in seen, f"duplicate {name} timestamp")
+            seen.add(stamp)
+        for data, expected in zip(memory, reference):
+            for key in ("cycles", "warmup"):
+                require(data[key] == expected[key], f"series.{key}")
+            require(data["cycles"] >= 20, "series.cycles")
+
+    print(f"## {len(runs)} runs of Waterfox {first['version']} ({first['build']}) "
+          f"on {first['system']} {first['arch']} at `{first['revision']}`")
+    print("\nMilliseconds across run medians. MAD is median absolute deviation. "
+          "Tail columns summarize per-run p95s.\n")
+    print("|Scenario|Median|MAD|Range|Median p95|Worst p95|")
+    print("|---|---:|---:|---|---:|---:|")
+
+    def timing_row(label, points):
+        centers, tails = zip(*points)
+        print(f"|{label}|{spread(centers)}|{median(tails):.2f}|{max(tails):.2f}|")
+
+    for depth in DEPTHS:
+        for size in SIZES:
+            for mode in MODES:
+                rows = [rows[depth, size, mode] for _, rows, _ in runs]
+                for metric in ("total", "flush", "guides", "stablePaint", "toggle"):
+                    if mode != "scripts" and metric in ("guides", "stablePaint"):
+                        continue
+                    timing_row(f"{depth}/{size} {mode} {metric}",
+                               [(r[metric]["medianMs"], r[metric]["p95Ms"]) for r in rows])
+    timing_row("drag", [(p["drag"]["dragMedianMs"], p["drag"]["dragP95Ms"]) for p, _, _ in runs])
+    print("\nMemory after warm-up, MiB. Slopes are MiB per 100 cycles.\n")
+    print("|Windows|Cycles|Metric|Median|MAD|Range|")
+    print("|---:|---:|---|---:|---:|---|")
+    for index, ref in enumerate(reference):
+        group = [mem[index] for _, _, mem in runs]
+        for key in ("resident", "heap", "children"):
+            for label, values in (
+                ("change", [d["deltaMiB"][key] for d in group]),
+                ("slope", [d["slopeMiBPer100Cycles"][key] for d in group]),
+                ("second-half slope", [late_slope(d, key) for d in group]),
+            ):
+                print(f"|{ref['windows']}|{ref['cycles']}|{key} {label}|{spread(values)}|")
+
+
+def main(directory, *others):
+    perf, rows, memory = read_run(directory)
+    if others:
+        return series([(perf, rows, memory), *(read_run(path) for path in others)])
 
     print(f"## Waterfox {perf['version']} ({perf['build']}) on {perf['system']} {perf['arch']}")
     print(f"\nRevision `{perf['revision']}`\n")
@@ -158,6 +236,8 @@ def main(directory):
 
 if __name__ == "__main__":
     try:
-        main(Path(sys.argv[1]))
+        if not sys.argv[1:]:
+            raise SystemExit("Usage: benchmark-summary.py DIRECTORY [DIRECTORY ...]")
+        main(*map(Path, sys.argv[1:]))
     except (ValueError, OSError, OverflowError) as exc:
         raise SystemExit(str(exc)) from exc

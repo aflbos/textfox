@@ -27,9 +27,14 @@ const node = gBrowser.selectedTab.querySelector(".tab-tree-disclosure");
 const srv = Cc["@mozilla.org/accessibilityService;1"].getService(Ci.nsIAccessibilityService);
 const a = node && srv.getAccessibleFor(node);
 if (!a) return null;
+const state = {}, extra = {};
+a.getState(state, extra);
 return [node.getAttribute("aria-expanded"), window.testChild.hasAttribute("data-tree-hidden"),
-        srv.getStringRole(a.role), a.name];
+        srv.getStringRole(a.role), a.name,
+        !!(state.value & Ci.nsIAccessibleStates.STATE_EXPANDED),
+        !!(state.value & Ci.nsIAccessibleStates.STATE_COLLAPSED)];
 """), lambda row: row[:3] == [str(expanded).lower(), not expanded, "pushbutton"]
+                         and row[4:] == [expanded, not expanded]
                          and (row[3] or "").strip() and (not labels or row[3] != labels[-1]),
                          "Tree disclosure and child visibility did not change together")
         labels.append(state[3])
@@ -80,9 +85,15 @@ Services.focus.moveFocus(window, null, Ci.nsIFocusManager.MOVEFOCUS_FORWARD, Ci.
 document.activeElement.dispatchEvent(new KeyboardEvent("keydown",
   {key: "ArrowRight", code: "ArrowRight", keyCode: 39, bubbles: true, cancelable: true}));
 """)
-    wait_for(lambda: execute(CHECK)[2], lambda row: row[3] and (row[1] or "").strip(),
+    wait_for(lambda: execute(CHECK), lambda rows: all(rows) and rows[0][2]
+             and [row[3] for row in rows] == [False, False, True] and (rows[2][1] or "").strip(),
              f"Keyboard navigation did not reach the accessible menu {label}")
     print("PASS keyboard focus reaches named menu", label)
+    execute("Services.focus.setFocus(gBrowser.selectedTab, Ci.nsIFocusManager.FLAG_BYKEY);")
+    wait_for(lambda: execute(CHECK), lambda rows: all(rows) and rows[0][2]
+             and [row[3] for row in rows] == [True, False, False] and rows[0][1] == result[0][1],
+             f"Accessible focus did not return to the selected tab {label}")
+    print("PASS focus returns to the same named tab after menu navigation", label)
 
 
 def main():

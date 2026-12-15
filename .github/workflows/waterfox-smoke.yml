@@ -17,7 +17,7 @@ jobs:
   waterfox-smoke:
     name: Waterfox ${{ matrix.version }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -33,6 +33,8 @@ jobs:
       WATERFOX_SHA256: ${{ matrix.sha256 }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 2
       - name: Check syntax, Node and Python contracts
         if: matrix.baseline
         run: python3 -B tests/check.py
@@ -83,15 +85,33 @@ jobs:
           reports="$RUNNER_TEMP/benchmarks"
           cycles=200
           if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then cycles=2000; fi
-          python3 -u tests/waterfox-benchmark.py "$browser" --json "$reports/performance.json"
-          python3 -u tests/waterfox-memory.py "$browser" --json "$reports/memory.json"
-          python3 -u tests/waterfox-memory.py "$browser" --extended --cycles "$cycles" --json "$reports/extended.json"
-          python3 tests/benchmark-summary.py "$reports" >> "$GITHUB_STEP_SUMMARY"
+          measure() {
+            local dir="$1"
+            python3 -u tests/waterfox-benchmark.py "$browser" --json "$dir/performance.json"
+            python3 -u tests/waterfox-memory.py "$browser" --json "$dir/memory.json"
+            python3 -u tests/waterfox-memory.py "$browser" --extended --cycles "$cycles" --json "$dir/extended.json"
+          }
+          previous=""
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/codex/phase-6-validation ]]; then
+            previous="$RUNNER_TEMP/textfox-previous"
+            git worktree add --detach "$previous" HEAD^
+          fi
+          for round in 1 2 3; do
+            if [[ -d "$previous" ]]; then
+              (cd "$previous" && measure "$reports/previous/run-$round")
+            fi
+            measure "$reports/run-$round"
+          done
+          python3 tests/benchmark-summary.py "$reports"/run-{1,2,3} > "$reports/summary.md"
+          if [[ -d "$previous" ]]; then
+            python3 tests/benchmark-summary.py "$reports/previous"/run-{1,2,3} >> "$reports/summary.md"
+          fi
+          cat "$reports/summary.md" >> "$GITHUB_STEP_SUMMARY"
       - name: Archive benchmark history
         if: steps.benchmarks.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: waterfox-benchmarks-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/benchmarks/*.json
+          path: ${{ runner.temp }}/benchmarks/
           retention-days: 90
           if-no-files-found: error

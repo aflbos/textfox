@@ -98,6 +98,45 @@ class ReportTests(unittest.TestCase):
             self.run_summary(reports())
         self.assertIn("|2|10|-1|", output.getvalue())
 
+    def test_repeated_runs(self):
+        paths = []
+        for index, value in enumerate((1, 2, 9)):
+            directory = self.directory / str(index)
+            directory.mkdir()
+            paths.append(directory)
+            data = reports()
+            data["performance"]["drag"].update(dragMedianMs=value, dragP95Ms=value + 1)
+            for name, report in data.items():
+                report["utc"] = f"2026-12-14T12:0{index}:00+00:00"
+                if name != "performance":
+                    report["cycles"] = 20
+                    report["samples"].append(dict(report["samples"][-1], cycles=20,
+                                                  seconds=2, resident=98 * 2**20))
+                    report["deltaMiB"]["resident"] = -2
+                (directory / f"{name}.json").write_text(json.dumps(report))
+        with redirect_stdout(io.StringIO()) as output:
+            summary.main(*paths)
+        self.assertIn("|drag|2.00 | 1.00 | 1.00 to 9.00|3.00|10.00|", output.getvalue())
+        self.assertIn("resident second-half slope|-10.00", output.getvalue())
+        for invalid in (paths[:2], [paths[0], paths[1], paths[0]]):
+            with redirect_stdout(io.StringIO()) as output, self.assertRaises(ValueError):
+                summary.main(*invalid)
+            self.assertFalse(output.getvalue())
+        for key, value in (("revision", "b" * 40), ("version", "1")):
+            runs = [summary.read_run(path) for path in paths]
+            runs[-1][0][key] = value
+            with self.assertRaisesRegex(ValueError, "series." + key):
+                summary.series(runs)
+        runs = [summary.read_run(path) for path in paths]
+        runs[-1][2][1]["cycles"] = 200
+        with self.assertRaisesRegex(ValueError, "series.cycles"):
+            summary.series(runs)
+
+    def test_late_slope_excludes_initial_growth(self):
+        data = dict(cycles=40, samples=[dict(cycles=10 * i, heap=x * 2**20)
+                                       for i, x in enumerate((0, 100, 200, 199, 198))])
+        self.assertEqual(summary.late_slope(data, "heap"), -10)
+
     def test_invalid_fields_fail_before_output(self):
         for path, value, diagnostic in [
             ("performance.trees.0.total.medianMs", -1, "total.medianMs"),

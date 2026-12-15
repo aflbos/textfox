@@ -83,6 +83,34 @@ zero to the declared count. The reader checks the signed changes and
 slopes against the samples. A diagnostic identifies invalid fields.
 Only successful benchmark runs enter the CI history.
 
+### Repeated comparisons
+
+Run the three measurement commands above sequentially into fresh directories
+per round. For an A/B comparison alternate clean checkouts on the same host
+and browser build (A1, B1, A2, B2, A3, B3). Keep the cycle counts, warm-ups
+and power settings fixed. For prolonged retention use `--extended --cycles 2000`
+in each round. Record interruptions and repeat failed measurements. Never
+reuse a previous JSON to fill an incomplete round.
+
+```sh
+python3 tests/benchmark-summary.py A1 A2 A3 > baseline.md
+python3 tests/benchmark-summary.py B1 B2 B3 > candidate.md
+```
+
+The series reader requires at least three distinct rounds per revision.
+Compare median, median absolute deviation (MAD) and range across round
+medians. The tail columns report the median and worst of the per-round p95
+values. A pooled percentile would require the raw timings. Compare native,
+CSS and scripted results within each round before attributing differences.
+Setup seconds and warm-ups are separate from the measured pairs.
+
+For memory, compare changes and regression slopes over the full series
+and the samples at or beyond the midpoint. Both slopes use MiB per 100
+cycles. Inspect raw samples and child counts for jumps. The retained
+reference checks cover only the instrumented objects. Record host and
+workload details separately because matching JSON metadata alone cannot
+establish identical machines or background load.
+
 Six fresh offline profiles cover shallow and deep trees under native Waterfox,
 the source CSS alone and the same CSS with all three scripts. Each uses the
 same vertical tree preferences and batches of 25 lazy tabs. The 100, 300 and
@@ -114,11 +142,14 @@ independently of retained objects. This exercises script reloads, not physical
 memory consumption over a full browsing day.
 
 The Waterfox workflow runs the comparison on manual dispatch, the validation
-branch and Mondays (2,000 extended cycles on Mondays). Each successful run publishes a
-summary and a JSON artifact named `waterfox-benchmarks-<run>-<attempt>`
+branch and Mondays (2,000 extended cycles on Mondays). Each successful run publishes three rounds
+in `run-1`, `run-2` and `run-3` directories, a combined Markdown
+summary and an artifact named `waterfox-benchmarks-<run>-<attempt>`
 with up to 90 days of retention. Match revision, OS, architecture, browser
 version/build and workload before comparing. The revision identifies HEAD,
 so local uncommitted changes are not represented by that identifier.
+On pushes to the validation branch the same runner also measures the first
+parent before each round and stores those JSON files under `previous/`.
 
 Local Windows baseline and two runs after skipping unchanged row decorations,
 in milliseconds. The two runs show the variability of wall-clock timings.
@@ -145,7 +176,9 @@ both tab orientations at 100% and 200% in emulated forced colors. Each case
 verifies the effective scale and orientation, accessible names and roles,
 selection, keyboard outline, address and menu focus, and drag marker geometry.
 Vertical tabs also check the disclosure label, expanded state and child
-visibility through a collapse and expansion. Drag runs in a fresh profile.
+visibility through a collapse and expansion, including the states exposed
+by the accessibility service. Focus must return from the menu to the same
+named tab. Drag runs in a fresh profile.
 The keyboard checks use Gecko focus commands and synthetic arrow keys.
 They do not start a screen reader or change desktop settings.
 Before a release, also navigate by keyboard through the address bar, sidebar,
@@ -156,6 +189,18 @@ menu button and tree disclosure state. Enable a Windows contrast theme and
 repeat focus, selection and drag checks. Restore personal settings afterwards.
 Record OS, reader and browser versions, failures and untested steps in the release notes.
 The automated checks sample specific states and cannot certify the whole UI.
+
+For each authorized native session record OS build, reader and version,
+browser build and contrast theme. Use one row per combination below.
+Transcribe actual announcements and note focus loss or clipped controls.
+Leave untested cells marked as such. Emulation cannot fill these cells.
+
+| Tabs | Scale | Spoken tab and selection | Address and menu focus | Tree state | Contrast and drag |
+| --- | --- | --- | --- | --- | --- |
+| Horizontal | 100% | Untested | Untested | N/A | Untested |
+| Horizontal | 200% | Untested | Untested | N/A | Untested |
+| Vertical | 100% | Untested | Untested | Untested | Untested |
+| Vertical | 200% | Untested | Untested | Untested | Untested |
 
 ## Package inventory
 

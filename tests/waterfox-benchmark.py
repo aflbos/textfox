@@ -11,6 +11,7 @@ from waterfox import ROOT, SCRIPTS, chrome_script, metrics, pinned, trees
 BATCH_SIZE = 25
 COMMAND_TIMEOUT = 30
 SESSION_LIMIT = 240
+WARMUP = {"pairs": 3, "stablePaints": 5}
 
 
 def main():
@@ -20,6 +21,7 @@ def main():
         gecko_profile(args.browser, preferences=metrics.PREFS, theme_dir=ROOT) as (_, _, execute),
     ):
         data = metrics.report(execute, "performance")
+        data["warmup"] = WARMUP
         execute(chrome_script("tab-move-menu"))
         execute(chrome_script("tab-drop-position"))
         data["drag"] = trees.check_dragged_parent_carries_branch(execute, length=12)
@@ -74,13 +76,14 @@ while (tabs.length < arguments[0]) {
 return tabs.length;
 """, target, deep)
                 assert count == target, (count, target)
-            print(f"Measuring {size} tabs after {monotonic() - started:.2f}s of setup", flush=True)
-            result = execute(MEASURE, mode == "scripts")
+            setup = monotonic() - started
+            print(f"Measuring {size} tabs after {setup:.2f}s of setup", flush=True)
+            result = execute(MEASURE, mode == "scripts", WARMUP)
             assert result["depth"] == (11 if deep else 1), result
             assert result["painted"] == (size if mode == "scripts" else 0), result
             assert result["mutationsPerPaint"] == 0, result
             samples = result.pop("samples")
-            row = dict(mode=mode, tabs=size, **result)
+            row = dict(mode=mode, tabs=size, setupSeconds=round(setup, 3), **result)
             for key in samples:
                 if samples[key]:
                     row[key] = metrics.timings(samples[key])
@@ -92,12 +95,13 @@ return tabs.length;
 # geometry read measures only the remaining style/layout work, not rasterization.
 MEASURE = """
 const scripted = arguments[0];
+const warmup = arguments[1];
 const tabs = window.measureTabs;
 const tree = gBrowser.TreeTabsService;
 const samples = {stablePaint: [], toggle: [], guides: [], flush: [], total: []};
 let mutations = 0;
 if (scripted) {
-  for (let i = 0; i < 5; i++) window.measurePaint();
+  for (let i = 0; i < warmup.stablePaints; i++) window.measurePaint();
   const observer = new MutationObserver(() => {});
   observer.observe(gBrowser.tabContainer, {attributes: true, subtree: true,
     attributeFilter: ["style", "textfox-tree-color", "textfox-tree-line",
@@ -114,7 +118,7 @@ const depth = Math.max(...tabs.map(tab => tree.getAncestors(tab).length));
 const painted = tabs.filter(t => t.hasAttribute("textfox-tree-line")).length;
 const probe = tabs[12];
 probe.getBoundingClientRect();
-for (let i = -3; i < 20; i++) {
+for (let i = -warmup.pairs; i < 20; i++) {
   let toggle = 0, guides = 0, flush = 0;
   const start = performance.now();
   for (let j = 0; j < 2; j++) {
