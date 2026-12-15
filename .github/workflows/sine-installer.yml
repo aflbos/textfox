@@ -49,6 +49,8 @@ jobs:
       - name: Test with Windows PowerShell
         shell: powershell
         run: ./tests/sine-installer.ps1
+      - name: Install the verified ZIP and reject invalid controls and identity
+        run: python -B tests/release-consumption.py sine
       - name: Test with PowerShell 7
         shell: pwsh
         run: ./tests/sine-installer.ps1

@@ -66,9 +66,11 @@ def validate_chrome(files, theme):
     if files[INVENTORY].decode().splitlines() != inventory(files).splitlines():
         raise ValueError("Regenerate chrome/required-files.txt with tools/release.py --inventory")
     scripts = {name for name in files if name.endswith(".uc.js")}
-    if not scripts or scripts != set(theme["scripts"]["chrome"]):
+    registry = theme.get("scripts")
+    declared = registry.get("chrome") if isinstance(registry, dict) else None
+    if not scripts or not isinstance(declared, dict) or scripts != set(declared):
         raise ValueError("theme.json scripts differ from chrome inventory")
-    for name, script in theme["scripts"]["chrome"].items():
+    for name, script in declared.items():
         if (not re.fullmatch(r"[a-zA-Z0-9_-]+\.uc\.js", name) or not isinstance(script, dict)
                 or script.get("include") != ["chrome://browser/content/browser.xhtml"]):
             raise ValueError(f"Invalid theme.json script: {name}")
@@ -92,6 +94,67 @@ def validate_chrome(files, theme):
                 raise ValueError(f"{name}: missing local dependency {ref}")
 
 
+def nonblank(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def validate_user_js(payload):
+    # The shipped defaults have a deliberately narrow grammar. Never evaluate JS.
+    required = {"toolkit.legacyUserProfileCustomizations.stylesheets",
+                "svg.context-properties.content.enabled", "layout.css.has-selector.enabled"}
+    enabled = {}
+    for line_number, raw in enumerate(payload.decode("utf-8").split("\n"), 1):
+        line = raw.strip(" \t\r")
+        if not line or line.startswith("//"):
+            continue
+        match = re.fullmatch(r'user_pref\s*\(\s*"([\w.-]+)"\s*,\s*(true|false)\s*\)\s*;', line, re.ASCII)
+        if not match:
+            raise ValueError(f"user.js:{line_number}: expected one boolean user_pref declaration")
+        enabled[match[1]] = match[2] == "true"
+    missing = sorted(key for key in required if not enabled.get(key))
+    if missing:
+        raise ValueError(f"user.js: missing or inactive preferences: {', '.join(missing)}")
+
+
+def validate_preferences(items, files):
+    if not isinstance(items, list) or not items:
+        raise ValueError("preferences.json: expected a non-empty list")
+    keys, expected = set(), set()
+    for index, item in enumerate(items):
+        path = f"preferences.json[{index}]"
+        if not isinstance(item, dict) or not nonblank(item.get("label")):
+            raise ValueError(f"{path}: missing label")
+        kind = item.get("type")
+        if kind == "text" and "property" not in item:
+            continue
+        key = item.get("property")
+        if not isinstance(key, str) or not re.fullmatch(r"textfox\.sine\.[A-Za-z0-9_-]+", key) or key in keys:
+            raise ValueError(f"{path}: invalid or duplicate property")
+        keys.add(key)
+        default = item.get("defaultValue")
+        if kind == "checkbox" and default is False:
+            expected.add((key, ""))
+            continue
+        options = item.get("options")
+        if kind != "dropdown" or not nonblank(default) or not isinstance(options, list) or len(options) < 2:
+            raise ValueError(f"{path}: invalid control or default for {key}")
+        values = set()
+        for option in options:
+            if (not isinstance(option, dict) or not nonblank(option.get("label"))
+                    or not nonblank(option.get("value")) or option["value"] in values):
+                raise ValueError(f"{path}: invalid or duplicate option for {key}")
+            values.add(option["value"])
+        if default not in values:
+            raise ValueError(f"{path}: missing default for {key}")
+        expected.update((key, value) for value in values if value != default)
+
+    pattern = re.compile(r'-moz-pref\("(textfox\.sine\.[^"]+)"(?:,\s*"([^"]+)")?\)')
+    queries = {query for name, data in files.items() if name.endswith(".css")
+               for query in pattern.findall(data.decode())}
+    if not keys or queries != expected:
+        raise ValueError("preferences.json: controls do not match the distributed CSS")
+
+
 def distribution_contract(files, read):
     """Validate the same payload from a checkout or a committed ZIP."""
     for name in REQUIRED:
@@ -101,12 +164,17 @@ def distribution_contract(files, read):
         except (FileNotFoundError, KeyError) as exc:
             raise ValueError(f"Missing release file: {name}") from exc
     theme = json.loads(read("theme.json"))
+    if (not isinstance(theme, dict) or theme.get("id") != "textfox-waterfox"
+            or not nonblank(theme.get("name")) or not nonblank(theme.get("version"))):
+        raise ValueError("theme.json: invalid id, name or version")
     if (theme.get("preferences") != "preferences.json" or
             theme.get("style") != {"chrome": "chrome/userChrome.css", "content": "chrome/userContent.css"}):
         raise ValueError("Unexpected entry points in theme.json")
     if INVENTORY not in files:
         raise ValueError(f"Missing {INVENTORY}")
     validate_chrome(files, theme)
+    validate_preferences(json.loads(read("preferences.json")), files)
+    validate_user_js(read("user.js"))
     check_installers(files[INVENTORY], read)
     return theme
 

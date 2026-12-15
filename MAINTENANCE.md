@@ -90,6 +90,12 @@ UTC offset and warm-ups (five memory cycles, three tree pairs and five
 stable paints). It also reads schema 1 archives without inferring a missing
 attempt or tree warm-up. Keep each revision and schema in its own series.
 
+Every measurement timestamp must be at or after the UTC browser build time.
+Check the host clock if a report predates its build. For each tree scenario,
+the median and p95 of the total must each cover the corresponding quantile
+of toggle, flush and recorded guide updates within 0.0001 ms (one reporting
+unit). These quantiles are not additive. Stable paints run outside the pair.
+
 CI supplies independent expectations via `--expect-revision`, `--expect-run`,
 `--expect-attempt` (schema 2), `--expect-schema` and `--expect-build`.
 Update the baseline build ID with its archive checksum. Offline consistency
@@ -280,6 +286,26 @@ builder applies the same checks to committed ZIP bytes. Both check local CSS
 imports and URLs relative to each stylesheet, including files outside the
 default import chain. Use the existing double-quoted URL syntax in entry
 points and icons so the Nix bundler can inline and rewrite them.
+
+The checkout and ZIP checks validate the Sine ID, name, version, entry
+points and scripts. They check control types, labels, defaults and choices
+against the packaged CSS. The bundled user.js format is restricted to one
+boolean user_pref declaration per line plus whitespace and line comments.
+The last declaration of each required preference must enable it.
+
+Exercise the actual consumers in disposable profiles from a trusted checkout.
+These commands build and verify HEAD before extracting and running its scripts.
+Pass a release directory as a second argument to test an existing build for
+the same commit. Use Bash on Linux or macOS and PowerShell 7 on Windows.
+
+```sh
+python3 -B tests/release-consumption.py bash
+python -B tests/release-consumption.py sine
+```
+
+The builder and installers share negative cases for empty controls, a blank
+theme ID and a comment-only user.js. Only the relevant installer runs for
+each malformed input. Each must leave the active profile files untouched.
 
 Bash uses `sha256sum` or `shasum -a 256`. If a new profile requests
 `user.js`, the installer checks the staged file with `awk` before swapping

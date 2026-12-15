@@ -1,7 +1,7 @@
 """Validate historical and current Waterfox reports before emitting Markdown."""
 
 import argparse
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import json
 from math import isfinite
 from pathlib import Path
@@ -43,14 +43,14 @@ def validate_identity(data, name):
     require(re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", data["revision"]), f"{name}.revision")
     require(re.fullmatch(r"[0-9]{14}", data["build"]), f"{name}.build")
     try:
-        datetime.strptime(data["build"], "%Y%m%d%H%M%S")
+        build = datetime.strptime(data["build"], "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc)
     except ValueError as exc:
         raise ValueError(f"Invalid {name}.build") from exc
     if data["run"] is not None:
         require(re.fullmatch(r"[1-9][0-9]*", data["run"]), f"{name}.run")
     if data["schema"] == LEGACY:
         require(not any(k in data for k in PROVENANCE[1:]), f"{name}.schema (mixed formats)")
-        return
+        return build
     method = data.get("methodology")
     require(isinstance(method, str) and method in SUPPORTED[data["schema"]], f"{name}.methodology")
     expected = "local" if data["run"] is None else "github-actions"
@@ -61,6 +61,7 @@ def validate_identity(data, name):
     else:
         require(isinstance(data["attempt"], str) and re.fullmatch(r"[1-9][0-9]*", data["attempt"]),
                 f"{name}.attempt")
+    return build
 
 
 def load(directory, name):
@@ -79,12 +80,13 @@ def load(directory, name):
         value = data.get(key)
         require(isinstance(value, str) and value.strip() and value.isprintable(), f"{name}.{key}")
     require(data["browser"].lower() == "waterfox", f"{name}.browser")
-    validate_identity(data, name)
+    build = validate_identity(data, name)
     try:
         stamp = datetime.fromisoformat(data["utc"])
     except ValueError as exc:
         raise ValueError(f"Invalid {name}.utc") from exc
     require(stamp.utcoffset() == timedelta(0), f"{name}.utc")
+    require(stamp >= build, f"{name}.utc (before browser build, check the system clock)")
     return data
 
 
@@ -125,6 +127,14 @@ def validate_performance(data):
             if mode != "scripts" and metric in ("guides", "stablePaint") and metric not in row:
                 continue
             timing(section(row, metric, path), f"{path}.{metric}")
+        # Each pair encloses these phases. Quantiles preserve that ordering,
+        # but are not additive. Stable paints are measured independently.
+        for metric in ("toggle", "flush", "guides"):
+            if metric not in row:
+                continue
+            for field in ("medianMs", "p95Ms"):
+                require(row["total"][field] + 0.0001 >= row[metric][field],
+                        f"{path}.total.{field} (below {metric}.{field})")
     require(len(rows) == len(DEPTHS) * len(SIZES) * len(MODES), "complete tree matrix")
     return rows
 
