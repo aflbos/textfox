@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 from statistics import linear_regression, median
 
-from benchmark_contract import MEMORY_WARMUP, METHODOLOGY, SCHEMA, TREE_WARMUP
+from benchmark_contract import LEGACY, SUPPORTED
 
 
 DEPTHS = (1, 11)
@@ -35,6 +35,10 @@ def section(data, key, path):
     return data[key]
 
 
+def protocol(data):
+    return SUPPORTED[data["schema"]][data.get("methodology")]
+
+
 def validate_identity(data, name):
     require(re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", data["revision"]), f"{name}.revision")
     require(re.fullmatch(r"[0-9]{14}", data["build"]), f"{name}.build")
@@ -44,10 +48,11 @@ def validate_identity(data, name):
         raise ValueError(f"Invalid {name}.build") from exc
     if data["run"] is not None:
         require(re.fullmatch(r"[1-9][0-9]*", data["run"]), f"{name}.run")
-    if data["schema"] == 1:
+    if data["schema"] == LEGACY:
         require(not any(k in data for k in PROVENANCE[1:]), f"{name}.schema (mixed formats)")
         return
-    require(data.get("methodology") == METHODOLOGY, f"{name}.methodology")
+    method = data.get("methodology")
+    require(isinstance(method, str) and method in SUPPORTED[data["schema"]], f"{name}.methodology")
     expected = "local" if data["run"] is None else "github-actions"
     require(data.get("origin") == expected, f"{name}.origin")
     require("attempt" in data, f"{name}.attempt")
@@ -65,7 +70,7 @@ def load(directory, name):
     except ValueError as exc:
         raise ValueError(f"{file.name}: {exc}") from exc
     require(isinstance(data, dict), name)
-    require(number(data, "schema", name, integer=True) in (1, SCHEMA), f"{name}.schema")
+    require(number(data, "schema", name, integer=True) in SUPPORTED, f"{name}.schema")
     expected = "performance" if name == "performance" else "memory"
     require(data.get("kind") == expected, f"{name}.kind")
     for key in IDENTITY + ("utc",):
@@ -90,9 +95,9 @@ def timing(data, path, median="medianMs", tail="p95Ms"):
 
 
 def validate_performance(data):
-    if "warmup" in data or data["schema"] == SCHEMA:
+    if "warmup" in data or data["schema"] != LEGACY:
         warmup = section(data, "warmup", "performance")
-        for key, count in TREE_WARMUP.items():
+        for key, count in protocol(data).tree_warmup().items():
             require(number(warmup, key, "warmup", integer=True) == count, f"warmup.{key}")
     drag = section(data, "drag", "performance")
     timing(drag, "drag", "dragMedianMs", "dragP95Ms")
@@ -129,7 +134,7 @@ def validate_memory(data, name, windows, perf):
         require(data.get(key) == perf.get(key), f"{name}.{key} (different run or build)")
     for key, expected in (("windows", windows), ("tabsPerWindow", 20 if windows == 1 else 100)):
         require(number(data, key, name, integer=True) == expected, f"{name}.{key}")
-    require(number(data, "warmup", name, integer=True) == MEMORY_WARMUP, f"{name}.warmup")
+    require(number(data, "warmup", name, integer=True) == protocol(data).memory_cycles, f"{name}.warmup")
     cycles = number(data, "cycles", name, integer=True)
     require(cycles >= 10 and cycles % 10 == 0, f"{name}.cycles")
     samples = data.get("samples")
@@ -194,6 +199,7 @@ def series(runs):
             if key not in ("run", "attempt"):
                 require(perf.get(key) == first.get(key), f"series.{key}")
         require((perf["run"] is None) == (first["run"] is None), "series.origin")
+        require(perf.get("warmup") == first.get("warmup"), "series.warmup")
         for name, report in zip(("performance", "memory", "extended"), (perf, *memory)):
             stamp = name, datetime.fromisoformat(report["utc"])
             require(stamp not in seen, f"duplicate {name} timestamp")

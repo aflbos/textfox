@@ -14,34 +14,45 @@ from zipfile import ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 INVENTORY = "required-files.txt"
-INSTALLERS = {
-    "tools/profile-installer.sh": b"local inventory_sha256=",
-    "tools/install-sine.ps1": b'$inventorySha256 = "',
-}
+PACKAGE_PATH = r"((content|icons)/)?[a-zA-Z0-9_-][a-zA-Z0-9_.-]*"
+INSTALLERS = ("tools/profile-installer.sh", "tools/install-sine.ps1")
+REQUIRED = (*INSTALLERS, "theme.json", "preferences.json", "user.js", "LICENSE", "flake.nix", "flake.lock",
+            "tf-install.sh", "tf-uninstall.sh", "readme.md", "MAINTENANCE.md",
+            "misc/waterfox-tree-tabs.png", "misc/vertical-tabs.png", "misc/horizontal-tabs.png")
 
 
 def pinned_installers(listing, read):
     # Normalize Git checkout line endings, preserving the installer bytes otherwise.
-    digest = sha256(listing.replace(b"\r\n", b"\n")).hexdigest().encode()
+    digest = sha256(listing.replace(b"\r\n", b"\n")).hexdigest()
     updated = {}
-    for path, prefix in INSTALLERS.items():
-        pattern = re.escape(prefix) + b"[0-9a-f]{64}"
-        updated[path], count = re.subn(pattern, prefix + digest, read(path))
-        if count != 1:
-            raise ValueError(f"Expected one inventory digest in {path}")
+    for path in INSTALLERS:
+        data = read(path)
+        if path.endswith(".sh"):
+            fields = {"local inventory_sha256=": digest, "local package_path=": f"'^{PACKAGE_PATH}$'"}
+        else:
+            fields = {"$inventorySha256 = ": f'"{digest}"', "$packagePath = ": rf"'\A{PACKAGE_PATH}\z'"}
+        for key, value in fields.items():
+            prefix = ("  " + key).encode()
+            data, count = re.subn(rb"(?m)^" + re.escape(prefix) + rb"[^\r\n]*",
+                                  lambda _: prefix + value.encode(), data)
+            if count != 1:
+                raise ValueError(f"Expected one {key.strip()} declaration in {path}")
+        updated[path] = data
     return updated
 
 
 def check_installers(listing, read):
     for path, expected in pinned_installers(listing, read).items():
         if read(path) != expected:
-            raise ValueError(f"Stale digest in {path}. Run tools/release.py --inventory")
+            raise ValueError(f"Stale digest or path rule in {path}. Run tools/release.py --inventory")
 
 
 def inventory(files):
     paths = sorted(name for name in files if name != INVENTORY)
+    if len({name.lower() for name in paths}) != len(paths):
+        raise ValueError("Duplicate or case-colliding chrome paths")
     for name in paths:
-        if not re.fullmatch(r"(?:(?:content|icons)/)?[a-zA-Z0-9_-][a-zA-Z0-9_.-]*", name):
+        if not re.fullmatch(PACKAGE_PATH, name) or name.lower() == INVENTORY:
             raise ValueError(f"Unsupported chrome path: {name}")
     return "\n".join([str(len(paths)), *paths]) + "\n"
 
@@ -57,6 +68,10 @@ def validate_chrome(files, theme):
     scripts = {name for name in files if name.endswith(".uc.js")}
     if not scripts or scripts != set(theme["scripts"]["chrome"]):
         raise ValueError("theme.json scripts differ from chrome inventory")
+    for name, script in theme["scripts"]["chrome"].items():
+        if (not re.fullmatch(r"[a-zA-Z0-9_-]+\.uc\.js", name) or not isinstance(script, dict)
+                or script.get("include") != ["chrome://browser/content/browser.xhtml"]):
+            raise ValueError(f"Invalid theme.json script: {name}")
     for key in ("chrome", "content"):
         entry = theme["style"][key]
         if not entry.startswith("chrome/") or entry[7:] not in files:
@@ -77,15 +92,53 @@ def validate_chrome(files, theme):
                 raise ValueError(f"{name}: missing local dependency {ref}")
 
 
+def distribution_contract(files, read):
+    """Validate the same payload from a checkout or a committed ZIP."""
+    for name in REQUIRED:
+        try:
+            if not read(name):
+                raise ValueError(f"Empty release file: {name}")
+        except (FileNotFoundError, KeyError) as exc:
+            raise ValueError(f"Missing release file: {name}") from exc
+    theme = json.loads(read("theme.json"))
+    if (theme.get("preferences") != "preferences.json" or
+            theme.get("style") != {"chrome": "chrome/userChrome.css", "content": "chrome/userContent.css"}):
+        raise ValueError("Unexpected entry points in theme.json")
+    if INVENTORY not in files:
+        raise ValueError(f"Missing {INVENTORY}")
+    validate_chrome(files, theme)
+    check_installers(files[INVENTORY], read)
+    return theme
+
+
+def checkout_files():
+    names = git("ls-files", "-z", "--", "chrome/").decode().split("\0")
+    files = {}
+    for name in names:
+        if not name or name == "chrome/" + INVENTORY:
+            continue
+        path = ROOT / name
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"Expected a regular file: {name}")
+        files[name[7:]] = path.read_bytes()
+    return files
+
+
+def generated_contract(files, read):
+    listing = inventory(files).encode()
+    updates = pinned_installers(listing, read)
+    distribution_contract({**files, INVENTORY: listing},
+                          lambda name: updates[name] if name in updates else read(name))
+    return {"chrome/" + INVENTORY: listing, **updates}
+
+
 def git(*args, data=None):
     return subprocess.check_output(["git", *args], cwd=ROOT, input=data)
 
 
 def archive(commit):
-    entries = git("ls-tree", "-rz", commit, "--", "chrome", "misc", "nix", "flake.nix", "flake.lock",
-                  "theme.json", "preferences.json", "user.js", "LICENSE", "tf-install.sh",
-                  "tf-uninstall.sh", "tools/profile-installer.sh", "tools/install-sine.ps1",
-                  "readme.md", "MAINTENANCE.md").rstrip(b"\0").split(b"\0")
+    entries = git("ls-tree", "-rz", commit, "--", "chrome", "misc", "nix",
+                  *REQUIRED).rstrip(b"\0").split(b"\0")
     files = []
     for entry in entries:
         info, name = entry.split(b"\t", 1)
@@ -148,17 +201,15 @@ def main():
     if args.inventory:
         if args.directory:
             parser.error("--inventory takes no directory")
-        names = git("ls-files", "-z", "--", "chrome/").decode().split("\0")
-        paths = [n[7:] for n in names if n and n[7:] != INVENTORY]
-        listing = inventory(paths).encode()
-        files = {name: (ROOT / "chrome" / name).read_bytes() for name in paths}
-        files[INVENTORY] = listing
-        validate_chrome(files, json.loads((ROOT / "theme.json").read_bytes()))
-        updates = pinned_installers(listing, lambda path: (ROOT / path).read_bytes())
-        (ROOT / "chrome" / INVENTORY).write_bytes(listing)
+        updates = generated_contract(checkout_files(), lambda path: (ROOT / path).read_bytes())
+        for path in updates:
+            target = ROOT / path
+            if target.is_symlink() or (target.exists() and not target.is_file()):
+                raise ValueError(f"Expected a regular file: {path}")
         for path, data in updates.items():
-            if (ROOT / path).read_bytes() != data:
-                (ROOT / path).write_bytes(data)
+            target = ROOT / path
+            if not target.exists() or target.read_bytes().replace(b"\r\n", b"\n") != data.replace(b"\r\n", b"\n"):
+                target.write_bytes(data)
         return
     if not args.directory:
         parser.error("a release directory is required")
@@ -167,16 +218,10 @@ def main():
     commit = git("rev-parse", "HEAD").decode().strip()
     payload = archive(commit)
     with ZipFile(BytesIO(payload)) as package:
-        theme = json.loads(package.read("textfox/theme.json"))
-        version = theme["version"]
         prefix = "textfox/chrome/"
-        validate_chrome({n[len(prefix):]: package.read(n) for n in package.namelist() if n.startswith(prefix)}, theme)
-        check_installers(package.read(prefix + INVENTORY), lambda path: package.read("textfox/" + path))
-        for file in ["preferences.json", "user.js",
-                     "tf-install.sh", "tf-uninstall.sh", "tools/profile-installer.sh", "tools/install-sine.ps1",
-                     "LICENSE", "misc/waterfox-tree-tabs.png", "misc/vertical-tabs.png", "misc/horizontal-tabs.png"]:
-            if not package.getinfo("textfox/" + file).file_size:
-                raise ValueError(f"Empty release file: {file}")
+        files = {n[len(prefix):]: package.read(n) for n in package.namelist() if n.startswith(prefix)}
+        theme = distribution_contract(files, lambda path: package.read("textfox/" + path))
+        version = theme["version"]
     digest = sha256(payload).hexdigest()
     manifest = dict(commit=commit, version=version, sha256=digest, file="textfox.zip")
     artifacts = {"textfox.zip": payload, "SHA256SUMS": f"{digest}  textfox.zip\n".encode(),

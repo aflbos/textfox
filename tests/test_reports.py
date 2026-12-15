@@ -4,7 +4,6 @@ from contextlib import redirect_stdout
 from importlib.util import module_from_spec, spec_from_file_location
 import io
 import json
-import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -27,15 +26,33 @@ release = module("tools/release.py")
 
 class InventoryTests(unittest.TestCase):
     def test_checkout(self):
-        names = subprocess.check_output(["git", "ls-files", "-z", "--", "chrome/"], cwd=ROOT)
-        files = {}
-        for name in names.decode().split("\0"):
-            if name:
-                path = ROOT / name
-                self.assertFalse(path.is_symlink(), name)
-                files[name[7:]] = path.read_bytes()
-        release.validate_chrome(files, json.loads((ROOT / "theme.json").read_bytes()))
-        release.check_installers(files[release.INVENTORY], lambda name: (ROOT / name).read_bytes())
+        files = release.checkout_files()
+        listing = ROOT / "chrome" / release.INVENTORY
+        self.assertFalse(listing.is_symlink())
+        files[release.INVENTORY] = listing.read_bytes()
+        release.distribution_contract(files, lambda name: (ROOT / name).read_bytes())
+
+    def test_generated_contract(self):
+        def read(name):
+            return (ROOT / name).read_bytes()
+
+        files = release.checkout_files()
+        files["icons/added.svg"] = b"<svg/>"
+        updates = release.generated_contract(files, read)
+        listing = updates["chrome/required-files.txt"]
+        self.assertIn(b"\nicons/added.svg\n", listing)
+        self.assertEqual(set(updates), {"chrome/required-files.txt", *release.INSTALLERS})
+        for path in release.INSTALLERS:
+            self.assertNotEqual(read(path), updates[path])
+            changed = {**updates, path: updates[path].replace(b"content|icons", b"content|other")}
+            with self.assertRaisesRegex(ValueError, "path rule"):
+                release.check_installers(listing, changed.__getitem__)
+        self.assertEqual(updates, release.generated_contract(files, lambda n: updates.get(n, read(n))))
+        for invalid in ("icons/ADDED.svg", "Required-files.txt", "../invalid", "nested/file"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                release.inventory([*files, invalid])
+        with self.assertRaisesRegex(ValueError, "theme.json"):
+            release.generated_contract({**files, "new.uc.js": b"test"}, read)
 
     def test_installers_pin_names_even_when_count_is_unchanged(self):
         listing = b"1\ntabs.css\n"
@@ -51,7 +68,8 @@ class InventoryTests(unittest.TestCase):
     def test_dependencies(self):
         files = dict.fromkeys(["content/test.css", "icons/test.svg", "script.uc.js"], b"test")
         files[release.INVENTORY] = release.inventory(files).encode()
-        theme = {"scripts": {"chrome": {"script.uc.js": {}}},
+        script = {"include": ["chrome://browser/content/browser.xhtml"]}
+        theme = {"scripts": {"chrome": {"script.uc.js": script}},
                  "style": dict.fromkeys(["chrome", "content"], "chrome/content/test.css")}
         files["content/test.css"] = b"/* url(skip) */ url('../icons/test.svg#id') url(#mask) url(data:x)"
         release.validate_chrome(files, theme)
@@ -63,6 +81,9 @@ class InventoryTests(unittest.TestCase):
             release.validate_chrome({**files, "new.css": b"test"}, theme)
         with self.assertRaisesRegex(ValueError, "theme.json"):
             release.validate_chrome(files, {"scripts": {"chrome": {}}})
+        script["include"] = ["other"]
+        with self.assertRaisesRegex(ValueError, "theme.json"):
+            release.validate_chrome(files, theme)
 
 
 def reports():
@@ -139,6 +160,19 @@ class ReportTests(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             self.run_summary(data)
 
+    def test_legacy_compatibility(self):
+        data = reports()
+        with redirect_stdout(io.StringIO()):
+            self.run_summary(data)
+            data["performance"]["warmup"] = dict(pairs=3, stablePaints=5)
+            for row in data["performance"]["trees"]:
+                row["setupSeconds"] = 1
+            self.run_summary(data)
+        for schema in (0, 3, True, "2"):
+            data["performance"]["schema"] = schema
+            with self.subTest(schema=schema), self.assertRaisesRegex(ValueError, "schema"):
+                self.run_summary(data)
+
     def test_consistent_but_invalid_metadata(self):
         for key, value in (("revision", "?"), ("build", "unknown"), ("build", "20261301000000"),
                            ("run", "same"), ("run", "0"), ("warmup", 0), ("warmup", 6)):
@@ -175,7 +209,8 @@ class ReportTests(unittest.TestCase):
             with redirect_stdout(io.StringIO()) as output, self.assertRaises(ValueError):
                 summary.main(*invalid)
             self.assertFalse(output.getvalue())
-        for key, value in (("revision", "b" * 40), ("version", "1")):
+        for key, value in (("revision", "b" * 40), ("version", "1"), ("schema", 2),
+                           ("warmup", dict(pairs=3, stablePaints=5))):
             runs = [summary.read_run(path) for path in paths]
             runs[-1][0][key] = value
             with self.assertRaisesRegex(ValueError, "series." + key):

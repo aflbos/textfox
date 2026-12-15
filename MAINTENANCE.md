@@ -95,6 +95,19 @@ CI supplies independent expectations via `--expect-revision`, `--expect-run`,
 Update the baseline build ID with its archive checksum. Offline consistency
 checks alone cannot authenticate the source of a report.
 
+| Report format | Workload | Accepted evidence |
+| --- | --- | --- |
+| 1, early | Historical v1 | No origin, attempt or methodology. Tree warm-up may be absent. |
+| 1, with warm-up | Historical v1 | Explicit tree warm-up requires setup time for every row. |
+| 2 | waterfox-v1 | Explicit tree warm-up, setup times and provenance in the corresponding files. |
+
+The three files in a round must agree on format and identity. Summarize
+different formats and different warm-up coverage separately, even when
+they share a workload. Unknown formats and workloads fail before output.
+Keep old protocols in `tests/benchmark_contract.py` when changing the
+producer. Add a version to the compatibility table and exercise it with
+positive and negative reader fixtures before switching the CI expectations.
+
 ### Repeated comparisons
 
 Run the three measurement commands above sequentially into fresh directories
@@ -233,9 +246,10 @@ checksum before extraction. Do not regenerate an inventory to repair a download.
 
 After staging asset additions, moves or removals, run
 `python3 tools/release.py --inventory` and stage `chrome/required-files.txt`
-and the generated digest changes in `tools/profile-installer.sh` and
+and the generated digest and path rule changes in `tools/profile-installer.sh` and
 `tools/install-sine.ps1`. Review the staged diff before committing.
-The generator reads the Git index. The first line counts the remaining
+The generator takes the path list from the Git index and reads the working
+files. It rejects case collisions even on Linux. The first line counts the remaining
 paths relative to `chrome/`, in strict ASCII order, excluding the list itself.
 Both installers reject duplicate and unordered paths. Keep script names
 in sync with `theme.json`, which also supplies the browser test load order.
@@ -257,6 +271,25 @@ Declining the file or having one already skips this check.
 | Local Sine | Check the same files and script registrations. Preserve personal configuration and the existing enabled state. |
 | Home Manager | Generate both configuration files and compose profile entry points. Build checks require every listed path in each profile. |
 | Nix wrapper | Inline styles and copy icons. Bundle tests compare every listed icon. AutoConfig preserves edited destinations. |
+
+### Installer states and recovery
+
+Close the browser before retrying. Keep the entire backup directory until
+the profile works. Use the same profile and local mod ID on a retry.
+
+| State | Bash profile | Local Sine |
+| --- | --- | --- |
+| Absent or managed | Install into a free destination or update a marked package. Removal of an absent package does nothing. | Validate the local registry entry and package identity. Preserve a disabled entry on update. |
+| Occupied or locked | Stop on a foreign package, an unowned first-install entry point or a live lock. | Stop on a conflicting registration, unverified folder or busy lock. |
+| Preparing | Build and check the package in `pending` under the marked backup. | Validate `staged` and write `mods.new.json` before recording the journal. |
+| Publishing | Archive replaced files in `previous`. Publish without replacing a destination that appeared concurrently. | Move the old package to `previous`, publish the new one unless removing, then compare the registry bytes and replace atomically. |
+| Handled failure | Undo published and saved moves in reverse order. | Undo package moves and restore a missing registry from the backup. Preserve a concurrent registry edit. |
+| Interrupted | On retry, restore only missing destinations from a marked backup. Keep already published files. | A pending replacement permits recovery after ownership checks. A first-install receipt links an unregistered package to its staging run. A consumed replacement plus registry and backup indicates commit. |
+| Complete | Retire `.in-progress`. Keep replaced files for manual recovery. | Move the journal to `finished`. Keep the registry backup and any previous package. |
+
+If ownership, the journal or a backup cannot be verified, stop and inspect
+the active files and the indicated run together. Never replay an old registry
+over a newer one. Preserve evidence of incomplete rollback for the next retry.
 
 ## Release procedure
 
