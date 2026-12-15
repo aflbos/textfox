@@ -1,5 +1,6 @@
 """Native high contrast and NVDA speech probe for a disposable hosted Windows runner."""
 
+from base64 import b64decode
 from contextlib import contextmanager
 import ctypes as c
 import json
@@ -92,6 +93,17 @@ def matrix(root, output, plugins, scheme):
                 if step != "start":
                     row["speech"][step] = lines[offset:]
                     print(label, step, lines[offset:])
+                if step in ("tab", "address", "menu", "collapsed"):
+                    png = execute("""
+const canvas = document.createElementNS("http://www.w3.org/1999/xhtml", "canvas");
+canvas.width = innerWidth * devicePixelRatio;
+canvas.height = Math.min(innerHeight, 320) * devicePixelRatio;
+const ctx = canvas.getContext("2d");
+ctx.scale(devicePixelRatio, devicePixelRatio);
+ctx.drawWindow(window, 0, 0, innerWidth, Math.min(innerHeight, 320), "transparent", 1);
+return canvas.toDataURL().split(",")[1];
+""")
+                    (output / f"{label}-{step}.png").write_bytes(b64decode(png))
                 offset = len(lines)
 
             for drag in (False, True):
@@ -123,10 +135,14 @@ return result;
                         else:
                             controls(execute, vertical, label, observe)
                             row["focus"] = True
-                            for key in ["tab", "address", "menu", "return"] + (["expanded", "collapsed"] if vertical else []):
-                                assert row["speech"][key], f"No NVDA speech for {key}"
+                            expected = {"tab": ("new tab", "selected"), "address": ("combo box",),
+                                        "menu": ("application menu",), "return": ("new tab", "selected")}
                             if vertical:
-                                assert row["speech"]["expanded"] != row["speech"]["collapsed"]
+                                expected.update(expanded=("collapse tree", "expanded"),
+                                                collapsed=("expand tree", "collapsed"))
+                            for key, terms in expected.items():
+                                words = " ".join(" ".join(row["speech"][key]).lower().split())
+                                assert all(term in words for term in terms), (key, words)
                         # Browser chrome uses the OS palette independently of the
                         # content document forced-colors media feature.
                         assert row["contrast"]["preferred"] or row["contrast"]["forced"], row["contrast"]

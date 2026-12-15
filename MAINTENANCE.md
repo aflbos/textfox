@@ -173,8 +173,17 @@ summary and an artifact named `waterfox-benchmarks-<run>-<attempt>`
 with up to 90 days of retention. Match revision, OS, architecture, browser
 version/build and workload before comparing. The revision identifies HEAD,
 so local uncommitted changes are not represented by that identifier.
-On pushes to the validation branch the same runner also measures the first
-parent before each round and stores those JSON files under `previous/`.
+On pushes to the validation branch the same runner resolves `main` once,
+measures that commit before each round and stores its JSON files under
+`previous/`. This keeps the reference fixed across a multi-commit change.
+
+Run `python3 tests/waterfox-layout.py /path/to/waterfox --json layout.json`
+for a separate diagnostic. It compares partial and full decoration output
+on nested toggles and rotates the order of three rounds with 500 tabs.
+Temporary overrides isolate guide pseudo-elements, motion and positioning.
+The style probe requests computed color before the geometry read. Both
+can trigger synchronous work. Do not interpret either as GPU paint time.
+The regular benchmark retains its original measurement sequence.
 
 Local Windows baseline and two runs after skipping unchanged row decorations,
 in milliseconds. The two runs show the variability of wall-clock timings.
@@ -214,6 +223,16 @@ menu button and tree disclosure state. Enable a Windows contrast theme and
 repeat focus, selection and drag checks. Restore personal settings afterwards.
 Record OS, reader and browser versions, failures and untested steps in the release notes.
 The automated checks sample specific states and cannot certify the whole UI.
+
+The validation branch also runs a disposable hosted Windows desktop with
+the OS high-contrast flag enabled. The pinned portable NVDA process records
+Waterfox speech sequences before synthesis using a test-only scratchpad
+plug-in and the silent driver. Inspect all four JSON files in the
+`native-accessibility` artifact for the tab, address field, menu, focus
+return and vertical disclosure announcements. The disclosure is focused
+programmatically. The drag uses synthetic events. These probes do not
+verify pronunciation, manual keyboard reachability or subjective legibility.
+Never enable this desktop fixture in a personal session.
 
 For each authorized native session record OS build, reader and version,
 browser build and contrast theme. Use one row per combination below.
