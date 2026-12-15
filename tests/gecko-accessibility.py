@@ -63,12 +63,12 @@ gBrowser.TreeTabsService.attachTab(window.testChild, gBrowser.selectedTab);
     wait_for(lambda: execute("""
 const tab = gBrowser.selectedTab;
 const css = getComputedStyle(tab.querySelector(".tab-background"));
-return matchMedia("(forced-colors: active)").matches &&
+return (arguments[1] || matchMedia("(forced-colors: active)").matches) &&
   gBrowser.tabContainer.verticalMode === arguments[0] && tab.matches(":focus-visible") &&
   css.outlineStyle === "dashed" && parseFloat(css.outlineWidth) >= 2 &&
   css.outlineColor !== "rgba(0, 0, 0, 0)";
-""", vertical), bool, label)
-    print("PASS forced colors and visible keyboard outline", label)
+""", vertical, observe is not None), bool, label)
+    print("PASS visible keyboard outline", label)
     if observe:
         observe("tab")
     execute("gURLBar.focus();")

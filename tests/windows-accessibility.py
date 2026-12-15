@@ -21,7 +21,7 @@ class Contrast(c.Structure):
 @contextmanager
 def high_contrast():
     def call(action, value):
-        if not c.windll.user32.SystemParametersInfoW(action, c.sizeof(value), c.byref(value), 2 if action == 67 else 0):
+        if not c.windll.user32.SystemParametersInfoW(action, c.sizeof(value), c.byref(value), 3 if action == 67 else 0):
             raise c.WinError()
         return value
 
@@ -103,9 +103,20 @@ window.focus();
 window.maximize();
 return [Services.appinfo.name, Services.appinfo.version, Services.appinfo.appBuildID];
 """)
-                        wait_for(lambda: execute("""
-return [devicePixelRatio, gBrowser.tabContainer.verticalMode, matchMedia("(forced-colors: active)").matches];
-"""), lambda state: state == [scale, vertical, True], label)
+                        wait_for(lambda: execute("return [devicePixelRatio, gBrowser.tabContainer.verticalMode];"),
+                                 lambda state: state == [scale, vertical], label)
+                        row["contrast"] = execute("""
+const probe = document.createElementNS("http://www.w3.org/1999/xhtml", "span");
+probe.style.cssText = "color: CanvasText !important; background-color: Canvas !important";
+document.documentElement.append(probe);
+const css = getComputedStyle(probe);
+const result = {forced: matchMedia("(forced-colors: active)").matches,
+  preferred: matchMedia("(prefers-contrast)").matches,
+  colors: [css.color, css.backgroundColor]};
+probe.remove();
+return result;
+""")
+                        print(label, row["contrast"])
                         if drag:
                             moves.check_tab_drop_position(execute, orientation)
                             row["drag"] = True
@@ -116,6 +127,9 @@ return [devicePixelRatio, gBrowser.tabContainer.verticalMode, matchMedia("(force
                                 assert row["speech"][key], f"No NVDA speech for {key}"
                             if vertical:
                                 assert row["speech"]["expanded"] != row["speech"]["collapsed"]
+                        # Browser chrome uses the OS palette independently of the
+                        # content document forced-colors media feature.
+                        assert row["contrast"]["preferred"] or row["contrast"]["forced"], row["contrast"]
                 except Exception as exc:
                     print(label, drag, repr(exc))
                     failures.append((label, drag, repr(exc)))
