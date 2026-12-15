@@ -390,6 +390,43 @@ $cases = [ordered]@{
       Assert-True ($data.outro.extra.value -eq 7) "Unrelated mod changed"
     }
   }
+  "Invalid Sine controls never replace the active mod or registry" = {
+    $profile = New-Profile "preferences" $original
+    & $installer -ProfilePath $profile.Path
+    $before = [IO.File]::ReadAllText($profile.Manifest)
+    $active = Join-Path $profile.Mod "preferences.json"
+    $saved = [IO.File]::ReadAllText($active)
+    $copy = New-InstallerCopy "preferences-source"
+    $path = Join-Path (Split-Path -Parent (Split-Path -Parent $copy)) "preferences.json"
+    $invalid = @(
+      { $items[0].label = " " }
+      { $items[0].type = "unknown" }
+      { $items[3].PSObject.Properties.Remove("property") }
+      { $items[3].property = $items[1].property }
+      { $items[3].property = "textfox.sine.unused" }
+      { $items[3].defaultValue = "false" }
+      { $items[3].defaultValue = $true }
+      { $items[1].defaultValue = "missing" }
+      { $items[1].options = @() }
+      { $items[1].options[0].label = " " }
+      { $items[1].options[1].value = $items[1].options[0].value }
+      { $items[1].options[1].value = "unused" }
+    )
+    $documents = @('[]', '[{"type":"checkbox","label":"test"}]', $saved.Replace('"property"', '"Property"'))
+    foreach ($change in $invalid) {
+      $items = ConvertFrom-Json -InputObject $saved
+      & $change
+      $documents += ConvertTo-Json -InputObject $items -Depth 10
+    }
+    foreach ($document in $documents) {
+      [IO.File]::WriteAllText($path, $document)
+      Assert-Throws { & $copy -ProfilePath $profile.Path } 'preferences.json'
+      Assert-True ([IO.File]::ReadAllText($profile.Manifest) -ceq $before) "Changed registry"
+      Assert-True ([IO.File]::ReadAllText($active) -ceq $saved) "Changed active preferences"
+    }
+    [IO.File]::WriteAllText($path, $saved)
+    & $copy -ProfilePath $profile.Path
+  }
   "Pacote ou manifesto incompleto impede atualização" = {
     $profile = New-Profile "incomplete" $original
     & $installer -ProfilePath $profile.Path

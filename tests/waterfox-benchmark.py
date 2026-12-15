@@ -4,6 +4,7 @@ import os
 from time import monotonic
 from unittest.mock import patch
 
+from benchmark_contract import TREE_WARMUP
 from gecko_session import gecko_profile
 from waterfox import ROOT, SCRIPTS, chrome_script, metrics, pinned, trees
 
@@ -11,7 +12,6 @@ from waterfox import ROOT, SCRIPTS, chrome_script, metrics, pinned, trees
 BATCH_SIZE = 25
 COMMAND_TIMEOUT = 30
 SESSION_LIMIT = 240
-WARMUP = {"pairs": 3, "stablePaints": 5}
 
 
 def main():
@@ -21,7 +21,7 @@ def main():
         gecko_profile(args.browser, preferences=metrics.PREFS, theme_dir=ROOT) as (_, _, execute),
     ):
         data = metrics.report(execute, "performance")
-        data["warmup"] = WARMUP
+        data["warmup"] = TREE_WARMUP
         execute(chrome_script("tab-move-menu"))
         execute(chrome_script("tab-drop-position"))
         data["drag"] = trees.check_dragged_parent_carries_branch(execute, length=12)
@@ -78,7 +78,7 @@ return tabs.length;
                 assert count == target, (count, target)
             setup = monotonic() - started
             print(f"Measuring {size} tabs after {setup:.2f}s of setup", flush=True)
-            result = execute(MEASURE, mode == "scripts", WARMUP)
+            result = execute(MEASURE, mode == "scripts", TREE_WARMUP)
             assert result["depth"] == (11 if deep else 1), result
             assert result["painted"] == (size if mode == "scripts" else 0), result
             assert result["mutationsPerPaint"] == 0, result

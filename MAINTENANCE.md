@@ -76,12 +76,24 @@ python3 tests/waterfox-memory.py /path/to/waterfox --extended --json reports/ext
 python3 tests/benchmark-summary.py reports
 ```
 
-The summary validates all three files before printing. Schema 1 requires
+The summary validates all three files before printing. Both schemas require
 finite nonnegative times, p95 at least the median, all 18 scenarios and
 consistent run metadata. Memory samples must cover every tenth cycle from
 zero to the declared count. The reader checks the signed changes and
 slopes against the samples. A diagnostic identifies invalid fields.
 Only successful benchmark runs enter the CI history.
+
+Schema 2 records the measurement protocol (`waterfox-v1`), origin, GitHub
+run and attempt (both null locally). Use a Git checkout for reportable
+measurements. The reader checks the full commit ID, calendar build ID,
+UTC offset and warm-ups (five memory cycles, three tree pairs and five
+stable paints). It also reads schema 1 archives without inferring a missing
+attempt or tree warm-up. Keep each revision and schema in its own series.
+
+CI supplies independent expectations via `--expect-revision`, `--expect-run`,
+`--expect-attempt` (schema 2), `--expect-schema` and `--expect-build`.
+Update the baseline build ID with its archive checksum. Offline consistency
+checks alone cannot authenticate the source of a report.
 
 ### Repeated comparisons
 
@@ -203,6 +215,12 @@ Leave untested cells marked as such. Emulation cannot fill these cells.
 | Vertical | 200% | Untested | Untested | Untested | Untested |
 
 ## Package inventory
+
+The local Sine installer validates the staged preferences before restoring
+personal CSS. Text headings need labels. Checkboxes default to false.
+Dropdowns need labeled, unique values including their default. Each control
+must have a unique property. The checkbox keys and non-default dropdown
+choices must match the distributed `textfox.sine.*` CSS queries.
 
 The Bash and local Sine installers check the staged distribution before
 restoring personal overrides. A missing or zero-byte file listed in

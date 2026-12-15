@@ -1,17 +1,21 @@
-"""Validate schema 1 reports before emitting any Markdown."""
+"""Validate historical and current Waterfox reports before emitting Markdown."""
 
-from datetime import datetime
+import argparse
+from datetime import datetime, timedelta
 import json
 from math import isfinite
 from pathlib import Path
+import re
 from statistics import linear_regression, median
-import sys
+
+from benchmark_contract import MEMORY_WARMUP, METHODOLOGY, SCHEMA, TREE_WARMUP
 
 
 DEPTHS = (1, 11)
 SIZES = (100, 300, 500)
 MODES = ("native", "css", "scripts")
 IDENTITY = ("browser", "version", "build", "revision", "system", "arch", "run")
+PROVENANCE = ("schema", "origin", "attempt", "methodology")
 
 
 def require(condition, field):
@@ -31,6 +35,29 @@ def section(data, key, path):
     return data[key]
 
 
+def validate_identity(data, name):
+    require(re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", data["revision"]), f"{name}.revision")
+    require(re.fullmatch(r"[0-9]{14}", data["build"]), f"{name}.build")
+    try:
+        datetime.strptime(data["build"], "%Y%m%d%H%M%S")
+    except ValueError as exc:
+        raise ValueError(f"Invalid {name}.build") from exc
+    if data["run"] is not None:
+        require(re.fullmatch(r"[1-9][0-9]*", data["run"]), f"{name}.run")
+    if data["schema"] == 1:
+        require(not any(k in data for k in PROVENANCE[1:]), f"{name}.schema (mixed formats)")
+        return
+    require(data.get("methodology") == METHODOLOGY, f"{name}.methodology")
+    expected = "local" if data["run"] is None else "github-actions"
+    require(data.get("origin") == expected, f"{name}.origin")
+    require("attempt" in data, f"{name}.attempt")
+    if expected == "local":
+        require(data["attempt"] is None, f"{name}.attempt")
+    else:
+        require(isinstance(data["attempt"], str) and re.fullmatch(r"[1-9][0-9]*", data["attempt"]),
+                f"{name}.attempt")
+
+
 def load(directory, name):
     file = directory / (name + ".json")
     try:
@@ -38,7 +65,7 @@ def load(directory, name):
     except ValueError as exc:
         raise ValueError(f"{file.name}: {exc}") from exc
     require(isinstance(data, dict), name)
-    require(number(data, "schema", name, integer=True) == 1, f"{name}.schema")
+    require(number(data, "schema", name, integer=True) in (1, SCHEMA), f"{name}.schema")
     expected = "performance" if name == "performance" else "memory"
     require(data.get("kind") == expected, f"{name}.kind")
     for key in IDENTITY + ("utc",):
@@ -47,11 +74,12 @@ def load(directory, name):
         value = data.get(key)
         require(isinstance(value, str) and value.strip() and value.isprintable(), f"{name}.{key}")
     require(data["browser"].lower() == "waterfox", f"{name}.browser")
+    validate_identity(data, name)
     try:
         stamp = datetime.fromisoformat(data["utc"])
     except ValueError as exc:
         raise ValueError(f"Invalid {name}.utc") from exc
-    require(stamp.tzinfo is not None, f"{name}.utc")
+    require(stamp.utcoffset() == timedelta(0), f"{name}.utc")
     return data
 
 
@@ -62,9 +90,9 @@ def timing(data, path, median="medianMs", tail="p95Ms"):
 
 
 def validate_performance(data):
-    if "warmup" in data:
+    if "warmup" in data or data["schema"] == SCHEMA:
         warmup = section(data, "warmup", "performance")
-        for key, count in (("pairs", 3), ("stablePaints", 5)):
+        for key, count in TREE_WARMUP.items():
             require(number(warmup, key, "warmup", integer=True) == count, f"warmup.{key}")
     drag = section(data, "drag", "performance")
     timing(drag, "drag", "dragMedianMs", "dragP95Ms")
@@ -97,11 +125,11 @@ def validate_performance(data):
 
 
 def validate_memory(data, name, windows, perf):
-    for key in IDENTITY:
-        require(data[key] == perf[key], f"{name}.{key} (different run or build)")
+    for key in IDENTITY + PROVENANCE:
+        require(data.get(key) == perf.get(key), f"{name}.{key} (different run or build)")
     for key, expected in (("windows", windows), ("tabsPerWindow", 20 if windows == 1 else 100)):
         require(number(data, key, name, integer=True) == expected, f"{name}.{key}")
-    number(data, "warmup", name, integer=True)
+    require(number(data, "warmup", name, integer=True) == MEMORY_WARMUP, f"{name}.warmup")
     cycles = number(data, "cycles", name, integer=True)
     require(cycles >= 10 and cycles % 10 == 0, f"{name}.cycles")
     samples = data.get("samples")
@@ -162,9 +190,10 @@ def series(runs):
     first, _, reference = runs[0]
     seen = set()
     for perf, _, memory in runs:
-        for key in IDENTITY:
-            if key != "run":
-                require(perf[key] == first[key], f"series.{key}")
+        for key in IDENTITY + PROVENANCE:
+            if key not in ("run", "attempt"):
+                require(perf.get(key) == first.get(key), f"series.{key}")
+        require((perf["run"] is None) == (first["run"] is None), "series.origin")
         for name, report in zip(("performance", "memory", "extended"), (perf, *memory)):
             stamp = name, datetime.fromisoformat(report["utc"])
             require(stamp not in seen, f"duplicate {name} timestamp")
@@ -209,10 +238,14 @@ def series(runs):
                 print(f"|{ref['windows']}|{ref['cycles']}|{key} {label}|{spread(values)}|")
 
 
-def main(directory, *others):
-    perf, rows, memory = read_run(directory)
+def main(directory, *others, expected=None):
+    runs = [read_run(path) for path in (directory, *others)]
+    for perf, _, _ in runs:
+        for key, value in (expected or {}).items():
+            require(perf.get(key) == value, f"expected {key} for this checkout or CI job")
     if others:
-        return series([(perf, rows, memory), *(read_run(path) for path in others)])
+        return series(runs)
+    perf, rows, memory = runs[0]
 
     print(f"## Waterfox {perf['version']} ({perf['build']}) on {perf['system']} {perf['arch']}")
     print(f"\nRevision `{perf['revision']}`\n")
@@ -235,9 +268,13 @@ def main(directory, *others):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directories", nargs="+", type=Path)
+    for key in ("revision", "run", "attempt", "build", "schema"):
+        parser.add_argument("--expect-" + key, dest=key, type=int if key == "schema" else str)
+    args = vars(parser.parse_args())
+    directories = args.pop("directories")
     try:
-        if not sys.argv[1:]:
-            raise SystemExit("Usage: benchmark-summary.py DIRECTORY [DIRECTORY ...]")
-        main(*map(Path, sys.argv[1:]))
+        main(*directories, expected={k: v for k, v in args.items() if v is not None})
     except (ValueError, OSError, OverflowError) as exc:
         raise SystemExit(str(exc)) from exc

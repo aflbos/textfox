@@ -110,6 +110,47 @@ class ReportTests(unittest.TestCase):
             self.run_summary(reports())
         self.assertIn("|2|10|-1|", output.getvalue())
 
+    def test_provenance_and_current_schema(self):
+        data = reports()
+        for report in data.values():
+            report.update(schema=2, methodology="waterfox-v1", origin="github-actions", run="123", attempt="2")
+        perf = data["performance"]
+        perf["warmup"] = dict(pairs=3, stablePaints=5)
+        for row in perf["trees"]:
+            row["setupSeconds"] = 0.5
+        with redirect_stdout(io.StringIO()):
+            self.run_summary(data)
+            summary.main(self.directory, expected={"revision": "a" * 40, "run": "123", "attempt": "2"})
+        for key, value in (("revision", "b" * 40), ("run", "456"), ("attempt", "3"),
+                           ("schema", 1), ("build", "20261205165716")):
+            with self.subTest(key=key), redirect_stdout(io.StringIO()) as output, self.assertRaisesRegex(
+                    ValueError, "expected " + key):
+                summary.main(self.directory, expected={key: value})
+            self.assertFalse(output.getvalue())
+        for key, value in (("methodology", "unknown"), ("origin", "local"), ("attempt", "0"),
+                           ("warmup", None), ("schema", 1)):
+            changed = {**data, "performance": {**perf, key: value}}
+            with self.subTest(key=key), redirect_stdout(io.StringIO()) as output, self.assertRaisesRegex(
+                    ValueError, key):
+                self.run_summary(changed)
+            self.assertFalse(output.getvalue())
+        for report in data.values():
+            report.update(origin="local", run=None, attempt=None)
+        with redirect_stdout(io.StringIO()):
+            self.run_summary(data)
+
+    def test_consistent_but_invalid_metadata(self):
+        for key, value in (("revision", "?"), ("build", "unknown"), ("build", "20261301000000"),
+                           ("run", "same"), ("run", "0"), ("warmup", 0), ("warmup", 6)):
+            data = reports()
+            for report in data.values():
+                if key != "warmup" or report["kind"] == "memory":
+                    report[key] = value
+            with self.subTest(key=key, value=value), redirect_stdout(io.StringIO()) as output, self.assertRaisesRegex(
+                    ValueError, key):
+                self.run_summary(data)
+            self.assertFalse(output.getvalue())
+
     def test_repeated_runs(self):
         paths = []
         for index, value in enumerate((1, 2, 9)):

@@ -89,6 +89,80 @@ function Assert-ChromePackage([string]$Directory) {
   return $lines[1..($lines.Count - 1)]
 }
 
+function Assert-Preferences([string]$Json, [string]$Chrome, [string[]]$Inventory) {
+  # PowerShell 7 enumerates JSON arrays by default. Preserve the root type.
+  try {
+    if ($PSVersionTable.PSVersion.Major -ge 7) {
+      $items = ConvertFrom-Json -InputObject $Json -NoEnumerate -ErrorAction Stop
+    } else {
+      $items = ConvertFrom-Json -InputObject $Json -ErrorAction Stop
+    }
+  } catch {
+    throw "preferences.json: invalid JSON"
+  }
+  if ($items -isnot [array] -or !$items.Count) { throw "preferences.json: expected a non-empty list" }
+  $properties = [Collections.Generic.HashSet[string]]::new()
+  $expected = [Collections.Generic.HashSet[string]]::new()
+  foreach ($item in $items) {
+    if ($item -isnot [pscustomobject] -or $item.PSObject.Properties.Name -cnotcontains "label" -or
+        $item.PSObject.Properties.Name -cnotcontains "type" -or $item.label -isnot [string] -or
+        [string]::IsNullOrWhiteSpace($item.label) -or $item.type -isnot [string]) {
+      throw "preferences.json: invalid type or label"
+    }
+    if ($item.type -ceq "text") {
+      if ($item.PSObject.Properties["property"]) { throw "preferences.json: text must not bind a property" }
+      continue
+    }
+    $key = $item.property
+    if ($item.PSObject.Properties.Name -cnotcontains "property" -or
+        $item.PSObject.Properties.Name -cnotcontains "defaultValue" -or
+        $key -isnot [string] -or $key -cnotmatch '\Atextfox\.sine\.[A-Za-z0-9_-]+\z' -or
+        !$properties.Add($key)) {
+      throw "preferences.json: invalid or duplicate property"
+    }
+    if ($item.type -ceq "checkbox") {
+      if ($item.defaultValue -isnot [bool] -or $item.defaultValue) {
+        throw "preferences.json: expected false for $key"
+      }
+      [void]$expected.Add($key)
+      continue
+    }
+    if ($item.type -cne "dropdown" -or $item.defaultValue -isnot [string] -or
+        $item.PSObject.Properties.Name -cnotcontains "options" -or
+        $item.options -isnot [array] -or $item.options.Count -lt 2) {
+      throw "preferences.json: invalid control for $key"
+    }
+    $values = [Collections.Generic.HashSet[string]]::new()
+    foreach ($option in $item.options) {
+      if ($option -isnot [pscustomobject] -or $option.PSObject.Properties.Name -cnotcontains "label" -or
+          $option.PSObject.Properties.Name -cnotcontains "value" -or $option.label -isnot [string] -or
+          [string]::IsNullOrWhiteSpace($option.label) -or $option.value -isnot [string] -or
+          [string]::IsNullOrWhiteSpace($option.value) -or !$values.Add($option.value)) {
+        throw "preferences.json: invalid or duplicate option for $key"
+      }
+    }
+    if (!$values.Remove($item.defaultValue)) { throw "preferences.json: missing default for $key" }
+    foreach ($value in $values) { [void]$expected.Add("$key=$value") }
+  }
+
+  # Only non-default choices have CSS queries. Read the distributed CSS before overrides.
+  $queries = [Collections.Generic.HashSet[string]]::new()
+  $pattern = '-moz-pref\("([^"]+)"(?:,\s*"([^"]+)")?\)'
+  foreach ($name in $Inventory) {
+    if ($name -cnotlike "*.css") { continue }
+    $css = [IO.File]::ReadAllText((Join-Path $Chrome $name), $utf8)
+    foreach ($query in [regex]::Matches($css, $pattern)) {
+      $key = $query.Groups[1].Value
+      if ($key -cnotlike "textfox.sine.*") { continue }
+      if ($query.Groups[2].Success) { $key += "=" + $query.Groups[2].Value }
+      [void]$queries.Add($key)
+    }
+  }
+  if (!$properties.Count -or !$queries.SetEquals($expected)) {
+    throw "preferences.json: controls do not match the distributed CSS"
+  }
+}
+
 function Convert-RegistryValue($Value) {
   if ($Value -is [System.Dynamic.ExpandoObject]) {
     $fields = [ordered]@{}
@@ -320,6 +394,9 @@ try {
     [IO.Directory]::CreateDirectory($staged) | Out-Null
     Copy-Item -LiteralPath (Join-Path $repo "chrome") -Destination (Join-Path $staged "chrome") -Recurse
     $inventory = @(Assert-ChromePackage (Join-Path $staged "chrome"))
+    $preferences = Join-Path $staged $theme.preferences
+    Copy-Item -LiteralPath (Join-Path $repo $theme.preferences) -Destination $preferences
+    Assert-Preferences ([IO.File]::ReadAllText($preferences, $utf8)) (Join-Path $staged "chrome") $inventory
     $stagedConfig = Join-Path $staged "chrome/config.css"
     $configBaseline = ".textfox-default-config.css"
     Copy-Item -LiteralPath $stagedConfig -Destination (Join-Path $staged $configBaseline)
@@ -347,7 +424,7 @@ try {
         }
       }
     }
-    foreach ($name in "theme.json", $theme.preferences, "user.js", "LICENSE") {
+    foreach ($name in "theme.json", "user.js", "LICENSE") {
       Copy-Item -LiteralPath (Join-Path $repo $name) -Destination $staged
     }
     if (-not $existing) {
@@ -378,10 +455,6 @@ try {
       if (-not [IO.File]::Exists($path) -or (Get-Item -LiteralPath $path).Length -eq 0) {
         throw "O pacote preparado está incompleto. Arquivo ausente: $file"
       }
-    }
-    $preferences = [IO.File]::ReadAllText((Join-Path $staged $theme.preferences), $utf8)
-    if ($preferences -notmatch '^\s*\[' -or -not (ConvertFrom-Json -InputObject $preferences)) {
-      throw "preferences.json precisa conter uma lista de preferências."
     }
   }
   [IO.File]::WriteAllText($replacement, (ConvertTo-Json -InputObject $mods -Depth 100 -Compress -WarningAction Stop), $utf8)

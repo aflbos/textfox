@@ -11,6 +11,7 @@ from statistics import median
 import subprocess
 
 from . import ROOT
+from benchmark_contract import METHODOLOGY, SCHEMA
 
 
 PREFS = {"sidebar.revamp": True, "sidebar.verticalTabs": True,
@@ -45,7 +46,11 @@ def report(execute, kind):
     except (OSError, subprocess.CalledProcessError):
         revision = None
     print(name, version, build, kind, flush=True)
-    return dict(schema=1, kind=kind, revision=revision, run=os.getenv("GITHUB_RUN_ID"),
+    ci = os.getenv("GITHUB_ACTIONS") == "true"
+    return dict(schema=SCHEMA, methodology=METHODOLOGY, kind=kind, revision=revision,
+                origin="github-actions" if ci else "local",
+                run=os.environ["GITHUB_RUN_ID"] if ci else None,
+                attempt=os.environ["GITHUB_RUN_ATTEMPT"] if ci else None,
                 utc=datetime.now(timezone.utc).isoformat(), system=platform.system(),
                 arch=platform.machine(), browser=name, version=version, build=build)
 

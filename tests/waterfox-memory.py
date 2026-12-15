@@ -3,6 +3,7 @@
 from statistics import linear_regression
 from time import monotonic
 
+from benchmark_contract import MEMORY_WARMUP
 from gecko_session import gecko_profile
 from waterfox import ROOT, SCRIPTS, chrome_script, metrics
 
@@ -101,7 +102,7 @@ def main():
         windows = execute(SETUP, args.extended)
         assert windows == (2 if args.extended else 1)
         data.update(windows=windows, cycles=args.cycles, tabsPerWindow=100 if args.extended else 20,
-                    warmup=5, samples=[])
+                    warmup=MEMORY_WARMUP, samples=[])
         for _ in range(data["warmup"]):
             assert execute(cycle), "Warm-up cleanup failed"
         start = monotonic()
