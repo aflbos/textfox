@@ -24,7 +24,54 @@ summary = module("tests/benchmark-summary.py")
 release = module("tools/release.py")
 
 
+def invalid_packages(read):
+    """Same broken release inputs for the builder and the consuming installers."""
+    yield "bash", "user.js", b"// no active preferences"
+    yield "sine", "preferences.json", b"[]"
+    theme = json.loads(read("theme.json"))
+    yield "sine", "theme.json", json.dumps({**theme, "id": ""}).encode()
+
+
 class InventoryTests(unittest.TestCase):
+    def test_semantic_contract(self):
+        def read(name):
+            return (ROOT / name).read_bytes()
+
+        files = release.checkout_files()
+        files[release.INVENTORY] = read("chrome/required-files.txt")
+        for _, name, invalid in invalid_packages(read):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, name):
+                release.distribution_contract(files, lambda key: invalid if key == name else read(key))
+
+        for field, value in (("name", " "), ("version", None), ("scripts", {"chrome": []})):
+            theme = {**json.loads(read("theme.json")), field: value}
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "theme.json"):
+                release.distribution_contract(files, lambda key: json.dumps(theme).encode()
+                                              if key == "theme.json" else read(key))
+
+    def test_control_contract(self):
+        files = release.checkout_files()
+        items = json.loads((ROOT / "preferences.json").read_bytes())
+        dropdown = next(item for item in items if item["type"] == "dropdown")
+        checkbox = next(item for item in items if item["type"] == "checkbox")
+        for item, changes in (
+            (dropdown, {"label": " "}), (dropdown, {"defaultValue": "missing"}),
+            (dropdown, {"options": dropdown["options"] * 2}), (dropdown, {"options": [None, None]}),
+            (checkbox, {"defaultValue": 0}), (checkbox, {"type": "text"}),
+            (checkbox, {"property": dropdown["property"]}), (checkbox, {"property": "textfox.sine.unknown"}),
+        ):
+            altered = [{**x, **changes} if x is item else x for x in items]
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "preferences.json"):
+                release.validate_preferences(altered, files)
+
+    def test_active_defaults(self):
+        payload = (ROOT / "user.js").read_bytes()
+        release.validate_user_js(payload.replace(b"\n", b"\r\n"))
+        for bad in (b"/*\n" + payload + b"\n*/", payload.replace(b"true", b"false", 1),
+                    payload + b'\nuser_pref("layout.css.has-selector.enabled", false);'):
+            with self.assertRaisesRegex(ValueError, "user.js"):
+                release.validate_user_js(bad)
+
     def test_checkout(self):
         files = release.checkout_files()
         listing = ROOT / "chrome" / release.INVENTORY
@@ -126,6 +173,36 @@ class ReportTests(unittest.TestCase):
             (self.directory / (name + ".json")).write_text(json.dumps(payload), encoding="utf-8")
         summary.main(self.directory)
 
+    def test_build_timestamp_boundary(self):
+        for name in reports():
+            data = reports()
+            data[name]["utc"] = "2026-12-05T16:57:15+00:00"
+            with redirect_stdout(io.StringIO()):
+                self.run_summary(data)
+            for stamp in ("2001-01-01T00:00:00+00:00", "2026-12-05T16:57:14+00:00"):
+                data[name]["utc"] = stamp
+                with self.subTest(name=name, stamp=stamp), redirect_stdout(io.StringIO()) as output, \
+                        self.assertRaisesRegex(ValueError, name + ".utc"):
+                    self.run_summary(data)
+                self.assertFalse(output.getvalue())
+
+    def test_total_encloses_each_timed_phase(self):
+        for metric in ("toggle", "flush", "guides"):
+            for field in ("medianMs", "p95Ms"):
+                data = reports()
+                row = data["performance"]["trees"][-1]
+                row[metric][field] += 0.01
+                with self.subTest(metric=metric, field=field), redirect_stdout(io.StringIO()) as output, \
+                        self.assertRaisesRegex(ValueError, f"total.{field} .*{metric}"):
+                    self.run_summary(data)
+                self.assertFalse(output.getvalue())
+
+        # Quantiles are not additive and stablePaint is a separate measurement.
+        row[metric][field] = 2.0001
+        row["stablePaint"] = dict(medianMs=50, p95Ms=100)
+        with redirect_stdout(io.StringIO()):
+            self.run_summary(data)
+
     def test_signed_changes_are_valid(self):
         with redirect_stdout(io.StringIO()) as output:
             self.run_summary(reports())
@@ -219,6 +296,15 @@ class ReportTests(unittest.TestCase):
         runs[-1][2][1]["cycles"] = 200
         with self.assertRaisesRegex(ValueError, "series.cycles"):
             summary.series(runs)
+
+        # A contradiction in the last round must suppress the entire summary.
+        perf = paths[-1] / "performance.json"
+        payload = json.loads(perf.read_bytes())
+        payload["trees"][-1]["total"] = dict(medianMs=0, p95Ms=0)
+        perf.write_text(json.dumps(payload))
+        with redirect_stdout(io.StringIO()) as output, self.assertRaisesRegex(ValueError, "total.medianMs"):
+            summary.main(*paths)
+        self.assertFalse(output.getvalue())
 
     def test_late_slope_excludes_initial_growth(self):
         data = dict(cycles=40, samples=[dict(cycles=10 * i, heap=x * 2**20)

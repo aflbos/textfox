@@ -52,7 +52,7 @@ def receive(stream):
 
 
 @contextmanager
-def gecko_profile(browser, *, preferences=None, theme_dir=None, command_timeout=15):
+def gecko_profile(browser, *, preferences=None, theme_dir=None, command_timeout=15, headless=True):
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
@@ -88,7 +88,7 @@ def gecko_profile(browser, *, preferences=None, theme_dir=None, command_timeout=
         log = work / "browser.log"
         with log.open("wb") as output:
             process = subprocess.Popen(
-                [str(browser), "-headless", "-no-remote", "-offline", "-marionette",
+                [str(browser), *(["-headless"] if headless else []), "-no-remote", "-offline", "-marionette",
                  "-remote-allow-system-access", "-profile", str(profile), "about:blank"],
                 env={**os.environ, "MOZ_REMOTE_ALLOW_SYSTEM_ACCESS": "1"},
                 stdout=output, stderr=output,

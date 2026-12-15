@@ -158,6 +158,10 @@
 
   let paintedTreeRows = new Map();
   let treeFrame = 0;
+  let treeColorsByRoot;
+  let fullPaint = true;
+  const changedTabs = new Set();
+  let disclosureChanged = false;
 
   function getSavedTreeColor(root) {
     if (!persistColors) return "";
@@ -213,15 +217,50 @@
     return result;
   }
 
+  function recordChanges(records) {
+    for (const { target, attributeName: name, oldValue } of records) {
+      // Waterfox also writes the unchanged level and child flag on a toggle.
+      if ((name === "data-tree-level" || name === "data-tree-has-children") &&
+          target.getAttribute(name) === oldValue) continue;
+      if (name !== "data-tree-hidden" && name !== "data-tree-collapsed") {
+        fullPaint = true;
+        return;
+      }
+      if (name === "data-tree-collapsed") disclosureChanged = true;
+      changedTabs.add(target);
+    }
+  }
+
+  function changedBranch(tree) {
+    if (fullPaint || !disclosureChanged || !tabs.verticalMode || !treeColorsByRoot ||
+        !hasMethods(tree, "getAncestors", "getDescendants", "getParent")) return null;
+    const first = changedTabs.values().next().value;
+    const root = tree.getAncestors(first).at(-1) ?? first;
+    // Only a visibility change within one known tree can reuse global colors.
+    if (!treeColorsByRoot.saved.has(root) || !root.visible) return null;
+    const branch = new Set([root, ...tree.getDescendants(root)]);
+    for (const tab of changedTabs) if (!branch.has(tab)) return null;
+    return branch;
+  }
+
   function paintTreeLines() {
     treeFrame = 0;
+    recordChanges(treeObserver.takeRecords());
+    const tree = browser.TreeTabsService;
+    const branch = changedBranch(tree);
+    changedTabs.clear();
+    disclosureChanged = fullPaint = false;
     tabs.toggleAttribute("textfox-tree-disclosure", canToggle());
     const expanded = tabs.hasAttribute("expanded");
-    const rows = treeRows(tabs, browser.TreeTabsService, expanded);
+    const source = branch ? { verticalMode: true, visibleTabs: [...branch].filter(tab => tab.visible) } : tabs;
+    const rows = treeRows(source, tree, expanded);
+    if (!branch) {
+      const roots = new Set(rows.map(({ root }) => root)
+        .filter(root => root.hasAttribute("data-tree-has-children")));
+      treeColorsByRoot = assignTreeColors(roots);
+    }
     const layout = buildTreeTracks(rows);
-    const roots = new Set(rows.map(({ root }) => root)
-      .filter(root => root.hasAttribute("data-tree-has-children")));
-    const colors = assignTreeColors(roots);
+    const colors = treeColorsByRoot;
     const offset = level => `calc(var(--textfox-tree-track-start) + ${level} * var(--textfox-tree-track-step))`;
     const ink = "linear-gradient(currentColor 0 0)";
     const nextPainted = new Map();
@@ -254,10 +293,15 @@
       tab.toggleAttribute("textfox-tree-color-auto", Boolean(automatic));
       tab.toggleAttribute("textfox-tree-color-root", Boolean(color && tab === root));
     }
-    for (const tab of paintedTreeRows.keys()) {
-      if (!nextPainted.has(tab)) clearTreePaint(tab);
+    for (const tab of branch ?? paintedTreeRows.keys()) {
+      if (!nextPainted.has(tab) && paintedTreeRows.has(tab)) {
+        clearTreePaint(tab);
+        paintedTreeRows.delete(tab);
+      }
     }
-    paintedTreeRows = nextPainted;
+    if (branch) {
+      for (const [tab, state] of nextPainted) paintedTreeRows.set(tab, state);
+    } else paintedTreeRows = nextPainted;
   }
 
   function clearTreePaint(tab) {
@@ -268,7 +312,9 @@
     tab.removeAttribute("textfox-tree-color-root");
   }
 
-  function scheduleTreePaint() {
+  function scheduleTreePaint(records) {
+    if (Array.isArray(records)) recordChanges(records);
+    else fullPaint = true;
     if (!treeFrame) treeFrame = window.requestAnimationFrame(paintTreeLines);
   }
 
@@ -276,7 +322,8 @@
   treeObserver.observe(tabs, {
     subtree: true,
     childList: true,
-    attributeFilter: ["expanded", "orient", "data-tree-level", "data-tree-parent", "data-tree-hidden", "data-tree-has-children",
+    attributeOldValue: true,
+    attributeFilter: ["expanded", "orient", "data-tree-level", "data-tree-parent", "data-tree-hidden", "data-tree-has-children", "data-tree-collapsed",
       "hidden", "collapsed", "closing"],
   });
   tabs.addEventListener("SSTabRestoring", scheduleTreePaint, { signal });
@@ -521,6 +568,8 @@
     tabs.removeAttribute("textfox-tree-disclosure");
     for (const tab of paintedTreeRows.keys()) clearTreePaint(tab);
     paintedTreeRows.clear();
+    changedTabs.clear();
+    treeColorsByRoot = null;
     for (const { item, method, nativeMove, moveSelected } of items) {
       if (moveSelected && browser[method] === moveSelected) browser[method] = nativeMove;
       item.remove();

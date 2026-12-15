@@ -2,6 +2,14 @@
 
 This file provides guidance for working in this repository.
 
+## Technical audits
+
+For every new technical audit, replace `AUDITORIA.md` at the repository root
+with the complete latest report in Brazilian Portuguese. Identify the audited
+commit, compare prior scores and distinguish fresh tests from reused evidence.
+Keep the report portable, without local paths or personal profile data.
+Preserve the audit snapshot during implementation work until the next audit.
+
 ## What this is
 
 Textfox is a Gecko userChrome CSS theme for TUI enthusiasts. This fork adds Waterfox styling and optional JavaScript for the local Sine mod. It includes Bash and PowerShell installers and a Nix flake.

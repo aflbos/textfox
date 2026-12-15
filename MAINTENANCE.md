@@ -90,6 +90,12 @@ UTC offset and warm-ups (five memory cycles, three tree pairs and five
 stable paints). It also reads schema 1 archives without inferring a missing
 attempt or tree warm-up. Keep each revision and schema in its own series.
 
+Every measurement timestamp must be at or after the UTC browser build time.
+Check the host clock if a report predates its build. For each tree scenario,
+the median and p95 of the total must each cover the corresponding quantile
+of toggle, flush and recorded guide updates within 0.0001 ms (one reporting
+unit). These quantiles are not additive. Stable paints run outside the pair.
+
 CI supplies independent expectations via `--expect-revision`, `--expect-run`,
 `--expect-attempt` (schema 2), `--expect-schema` and `--expect-build`.
 Update the baseline build ID with its archive checksum. Offline consistency
@@ -173,8 +179,17 @@ summary and an artifact named `waterfox-benchmarks-<run>-<attempt>`
 with up to 90 days of retention. Match revision, OS, architecture, browser
 version/build and workload before comparing. The revision identifies HEAD,
 so local uncommitted changes are not represented by that identifier.
-On pushes to the validation branch the same runner also measures the first
-parent before each round and stores those JSON files under `previous/`.
+On pushes to the validation branch the same runner resolves `main` once,
+measures that commit before each round and stores its JSON files under
+`previous/`. This keeps the reference fixed across a multi-commit change.
+
+Run `python3 tests/waterfox-layout.py /path/to/waterfox --json layout.json`
+for a separate diagnostic. It compares partial and full decoration output
+on nested toggles and rotates the order of three rounds with 500 tabs.
+Temporary overrides isolate guide pseudo-elements, motion and positioning.
+The style probe requests computed color before the geometry read. Both
+can trigger synchronous work. Do not interpret either as GPU paint time.
+The regular benchmark retains its original measurement sequence.
 
 Local Windows baseline and two runs after skipping unchanged row decorations,
 in milliseconds. The two runs show the variability of wall-clock timings.
@@ -215,6 +230,16 @@ repeat focus, selection and drag checks. Restore personal settings afterwards.
 Record OS, reader and browser versions, failures and untested steps in the release notes.
 The automated checks sample specific states and cannot certify the whole UI.
 
+The validation branch also runs a disposable hosted Windows desktop with
+the OS high-contrast flag enabled. The pinned portable NVDA process records
+Waterfox speech sequences before synthesis using a test-only scratchpad
+plug-in and the silent driver. Inspect all four JSON files in the
+`native-accessibility` artifact for the tab, address field, menu, focus
+return and vertical disclosure announcements. The disclosure is focused
+programmatically. The drag uses synthetic events. These probes do not
+verify pronunciation, manual keyboard reachability or subjective legibility.
+Never enable this desktop fixture in a personal session.
+
 For each authorized native session record OS build, reader and version,
 browser build and contrast theme. Use one row per combination below.
 Transcribe actual announcements and note focus loss or clipped controls.
@@ -235,8 +260,11 @@ Dropdowns need labeled, unique values including their default. Each control
 must have a unique property. The checkbox keys and non-default dropdown
 choices must match the distributed `textfox.sine.*` CSS queries.
 
-The Bash and local Sine installers check the staged distribution before
-restoring personal overrides. A missing or zero-byte file listed in
+The Bash and local Sine installers validate the source inventory before
+copying only its listed assets and the inventory itself into the staged
+chrome directory. Unlisted files and folders in the source are skipped,
+including on updates. Both installers recheck the staged distribution
+before restoring personal overrides. A missing or zero-byte file listed in
 `chrome/required-files.txt` stops installation before the active package
 is moved. If that happens, obtain a complete checkout or extract the
 verified ZIP again. Each installer carries a generated SHA-256 digest of the
@@ -259,10 +287,32 @@ imports and URLs relative to each stylesheet, including files outside the
 default import chain. Use the existing double-quoted URL syntax in entry
 points and icons so the Nix bundler can inline and rewrite them.
 
+The checkout and ZIP checks validate the Sine ID, name, version, entry
+points and scripts. They check control types, labels, defaults and choices
+against the packaged CSS. The bundled user.js format is restricted to one
+boolean user_pref declaration per line plus whitespace and line comments.
+The last declaration of each required preference must enable it.
+
+Exercise the actual consumers in disposable profiles from a trusted checkout.
+These commands build and verify HEAD before extracting and running its scripts.
+Pass a release directory as a second argument to test an existing build for
+the same commit. Use Bash on Linux or macOS and PowerShell 7 on Windows.
+
+```sh
+python3 -B tests/release-consumption.py bash
+python -B tests/release-consumption.py sine
+```
+
+The builder and installers share negative cases for empty controls, a blank
+theme ID and a comment-only user.js. Only the relevant installer runs for
+each malformed input. Each must leave the active profile files untouched.
+
 Bash uses `sha256sum` or `shasum -a 256`. If a new profile requests
 `user.js`, the installer checks the staged file with `awk` before swapping
 the theme. Keep each required preference on a separate line in the shipped
-double-quoted format. A missing, empty or incomplete file stops the install.
+double-quoted format. Use blank lines or whole-line `//` comments.
+Block comments are unsupported and rejected, even around just one preference.
+A missing, empty or incomplete file stops the install.
 Declining the file or having one already skips this check.
 
 | Channel | Update contract |

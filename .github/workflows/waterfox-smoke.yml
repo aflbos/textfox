@@ -95,7 +95,9 @@ jobs:
           previous=""
           if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/codex/phase-6-validation ]]; then
             previous="$RUNNER_TEMP/textfox-previous"
-            git worktree add --detach "$previous" HEAD^
+            git fetch --no-tags --depth=1 origin refs/heads/main
+            baseline=$(git rev-parse FETCH_HEAD)
+            git worktree add --detach "$previous" "$baseline"
           fi
           for round in 1 2 3; do
             if [[ -d "$previous" ]]; then
@@ -112,8 +114,9 @@ jobs:
             else
               checks+=(--expect-schema 1)
             fi
-            python3 tests/benchmark-summary.py "${checks[@]}" --expect-revision "$(git rev-parse HEAD^)" \
+            python3 tests/benchmark-summary.py "${checks[@]}" --expect-revision "$baseline" \
               "$reports/previous"/run-{1,2,3} >> "$reports/summary.md"
+            python3 -u tests/waterfox-layout.py "$browser" --json "$reports/layout.json"
           fi
           cat "$reports/summary.md" >> "$GITHUB_STEP_SUMMARY"
       - name: Archive benchmark history
