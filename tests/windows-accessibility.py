@@ -132,10 +132,11 @@ def main():
     output = root / "native-results"
     output.mkdir()
     config = root / "reader/userConfig"
-    plugins = config / "globalPlugins"
+    plugins = config / "scratchpad/globalPlugins"
     plugins.mkdir(parents=True, exist_ok=True)
     (plugins / "textfox.py").write_text(PLUGIN, encoding="utf8")
-    (config / "nvda.ini").write_text("[general]\nshowWelcomeDialogAtStartup = False\nlanguage = en\n"
+    (config / "nvda.ini").write_text("[development]\nenableScratchpadDir = True\n"
+                                     "[general]\nshowWelcomeDialogAtStartup = False\nlanguage = en\n"
                                      "[speech]\nsynth = silence\n[update]\nautoCheck = False\n", encoding="utf8")
     reader = root / "reader/nvda.exe"
     with high_contrast() as scheme:
@@ -147,6 +148,10 @@ def main():
                     break
                 time.sleep(1)
             else:
+                log = (root / "nvda.log").read_text(encoding="utf8", errors="replace")
+                for line in log.splitlines():
+                    if any(term in line for term in ("ERROR", "Error:", "scratchpad", "textfox")):
+                        print(line)
                 raise RuntimeError(f"NVDA plug-in did not start, exit={process.poll()}")
             matrix(root, output, plugins, scheme)
         finally:
