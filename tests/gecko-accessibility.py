@@ -43,7 +43,7 @@ return [node.getAttribute("aria-expanded"), window.testChild.hasAttribute("data-
     assert labels[0] == labels[2], labels
 
 
-def check_controls(execute, vertical, label):
+def check_controls(execute, vertical, label, observe=None):
     for name in SCRIPTS:
         execute(chrome_script(name))
     if vertical:
@@ -51,6 +51,8 @@ def check_controls(execute, vertical, label):
 window.testChild = gBrowser.addTrustedTab("about:blank", {skipAnimation: true});
 gBrowser.TreeTabsService.attachTab(window.testChild, gBrowser.selectedTab);
 """)
+    if observe:
+        observe("start")
     execute("Services.focus.setFocus(gBrowser.selectedTab, Ci.nsIFocusManager.FLAG_BYKEY);")
     result = wait_for(lambda: execute(CHECK), lambda rows: all(rows) and rows[0][3],
                       "Missing accessible controls or tab focus")
@@ -67,11 +69,15 @@ return matchMedia("(forced-colors: active)").matches &&
   css.outlineColor !== "rgba(0, 0, 0, 0)";
 """, vertical), bool, label)
     print("PASS forced colors and visible keyboard outline", label)
+    if observe:
+        observe("tab")
     execute("gURLBar.focus();")
     result = wait_for(lambda: execute(CHECK), lambda rows: all(rows) and rows[1][3],
                       "Accessible focus did not move to the address field")
     assert result[0][2] and not result[0][3], result
     print("PASS accessible focus moves independently of selection", label)
+    if observe:
+        observe("address")
     if vertical:
         check_tree(execute)
         print("PASS tree disclosure role, state and action name", label)
@@ -89,11 +95,28 @@ document.activeElement.dispatchEvent(new KeyboardEvent("keydown",
              and [row[3] for row in rows] == [False, False, True] and (rows[2][1] or "").strip(),
              f"Keyboard navigation did not reach the accessible menu {label}")
     print("PASS keyboard focus reaches named menu", label)
+    if observe:
+        observe("menu")
     execute("Services.focus.setFocus(gBrowser.selectedTab, Ci.nsIFocusManager.FLAG_BYKEY);")
     wait_for(lambda: execute(CHECK), lambda rows: all(rows) and rows[0][2]
              and [row[3] for row in rows] == [True, False, False] and rows[0][1] == result[0][1],
              f"Accessible focus did not return to the selected tab {label}")
     print("PASS focus returns to the same named tab after menu navigation", label)
+    if observe:
+        observe("return")
+        if vertical:
+            for state in ("expanded", "collapsed"):
+                execute("""
+const button = gBrowser.selectedTab.querySelector(".tab-tree-disclosure");
+Services.focus.setFocus(button, Ci.nsIFocusManager.FLAG_BYKEY);
+if (document.activeElement !== button) throw Error("Disclosure not focused");
+""")
+                observe(state)
+                execute("""
+Services.focus.setFocus(gBrowser.selectedTab, Ci.nsIFocusManager.FLAG_BYKEY);
+gBrowser.TreeTabsService.toggleCollapsed(gBrowser.selectedTab);
+""")
+                observe("back-" + state)
 
 
 def main():

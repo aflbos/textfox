@@ -11,6 +11,37 @@ permissions:
   contents: read
 
 jobs:
+  native-accessibility:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/codex/phase-6-validation'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Verify and extract Waterfox and portable NVDA
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: |
+          function Get-VerifiedInstaller($url, $file, $digest) {
+            curl.exe --fail --silent --show-error --location --retry 3 $url -o $file
+            if ($LASTEXITCODE -or (Get-FileHash $file).Hash -ne $digest) { throw "Bad download $file" }
+          }
+          Get-VerifiedInstaller 'https://cdn.waterfox.com/waterfox/releases/6.7.10/WINNT_x86_64/Waterfox%20Setup%206.7.10.exe' wf.exe E56BF5A9D7869B8DBC821BC82D6A2EABE9C27EADFEC31DA48A623E51BC3D6212
+          Get-VerifiedInstaller 'https://github.com/nvaccess/nvda/releases/download/release-2026.3/nvda_2026.3.exe' reader.exe A8A87CB823DA0C62CFBAE4A444AE5AE238D54DC82AD6D46D3FDB3FEF082799B2
+          7z x wf.exe -owf -y | Out-Null
+          if ($LASTEXITCODE) { throw 'Extraction failed' }
+          $reader = Start-Process -WindowStyle Hidden -Wait -PassThru .\reader.exe -ArgumentList "--create-portable-silent --portable-path $env:RUNNER_TEMP\reader --minimal"
+          if ($reader.ExitCode) { throw "NVDA extraction failed $($reader.ExitCode)" }
+      - name: Test native high contrast and record NVDA speech
+        env:
+          TEXTFOX_RUNNER: ${{ runner.environment }}
+        run: python -B -u tests/windows-accessibility.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: native-accessibility-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/native-results/
+          if-no-files-found: warn
+          retention-days: 30
   sine-installer:
     runs-on: windows-latest
     steps:
