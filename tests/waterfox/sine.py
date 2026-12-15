@@ -85,7 +85,8 @@ return {
   shortcuts: gBrowser.moveTabBackward === state.backward && gBrowser.moveTabForward === state.forward,
   tree: TreeTabsDnD.getAttachTarget === state.attach && !tabs.hasAttribute("textfox-tree-disclosure"),
   menus: ["textfox-move-tab-back", "textfox-move-tab-forward", "textfox-attach-tab",
-    "textfox-tree-color-menu", "textfox-tab-drop-position"].every(id => !document.getElementById(id)),
+    "textfox-detach-tab", "textfox-promote-tab", "textfox-tree-color-menu",
+    "textfox-tab-drop-position"].every(id => !document.getElementById(id)),
 };
 """)
     assert state == {"before": [3, 1], "shortcuts": True, "tree": True, "menus": True}, state

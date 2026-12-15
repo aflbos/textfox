@@ -314,6 +314,8 @@ const menu = document.getElementById("tabContextMenu");
 const back = document.getElementById("textfox-move-tab-back");
 const forward = document.getElementById("textfox-move-tab-forward");
 const attach = document.getElementById("textfox-attach-tab");
+const detach = document.getElementById("textfox-detach-tab");
+const promote = document.getElementById("textfox-promote-tab");
 const color = document.getElementById("textfox-tree-color-menu");
 const attachPopup = attach.querySelector("menupopup");
 const openFor = (tab, multiselected = false) => {
@@ -356,14 +358,14 @@ try {
   }
 
   const pinnedEdge = openFor(pin);
-  const pinnedCannotAttach = attach.disabled && attach.hidden &&
+  const pinnedCannotAttach = attach.disabled && attach.hidden && detach.hidden && promote.hidden &&
     color.hidden && attach.previousElementSibling.hidden && color.nextElementSibling.hidden;
   move(back);
   if (pin._tPos !== 0) throw new Error("A disabled command moved the first pinned tab");
   move(forward);
   const pinsMoved = pin._tPos === 1 && otherPin._tPos === 0 && pin.pinned && otherPin.pinned;
   const multiEdge = openFor(otherRoot, true);
-  const multiHidden = [back, forward, attach, color].every(item => item.hidden);
+  const multiHidden = [back, forward, attach, detach, promote, color].every(item => item.hidden);
   const ordinaryEdge = openFor(otherRoot);
   const movesVisible = !back.hidden && !forward.hidden;
   const tabLabel = back.getAttribute("label");
@@ -422,7 +424,8 @@ try {
     registered: back.parentNode.id === "moveTabOptionsMenu" && back.nextElementSibling === forward
       && forward.nextElementSibling?.id === "context_moveToStart" && attach.parentNode === menu
       && attach.previousElementSibling?.localName === "menuseparator"
-      && attach.nextElementSibling === color && color.nextElementSibling?.localName === "menuseparator",
+      && attach.nextElementSibling === detach && detach.nextElementSibling === promote
+      && promote.nextElementSibling === color && color.nextElementSibling?.localName === "menuseparator",
   };
 } finally {
   context.contextTab = originalTab;

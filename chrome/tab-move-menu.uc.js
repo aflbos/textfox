@@ -47,6 +47,7 @@
   const reposition = [...logicalTab, "_syncSubtreeStripPosition"];
   const contracts = {
     move: { drag: reposition, tree: ["getParent", "getChildren", "getRootTabs", "moveTabSubtree"] },
+    lift: { drag: reposition, tree: ["getParent", "getChildren", "getRootTabs", "getDescendants", "detachTab", "attachTab"] },
     attach: { drag: reposition, tree: ["getParent", "getDescendants", "_getStateForTab", "_wouldExceedMaxDepth", "attachTab"] },
     toggle: { drag: ["_isEnabled"], tree: ["toggleCollapsed"] },
     guides: { drag: [], tree: ["getParent", "getAncestors"] },
@@ -379,6 +380,40 @@
     return { item, index, direction, method, nativeMove, moveSelected };
   });
 
+  function contextBranch() {
+    const context = window.TabContextMenu;
+    const tab = context?.contextTab;
+    const drag = window.TreeTabsDnD;
+    const tree = browser.TreeTabsService;
+    if (!tab?.visible || tab.pinned || tab.closing || tab.multiselected || context.multiselected ||
+        !supports("lift", drag, tree) || !drag._isEnabled(tabs)) return null;
+    const child = drag._getLogicalTab(tab);
+    const parent = child && tree.getParent(child);
+    if (!parent || parent.closing || parent.group !== child.group) return null;
+    return { child, parent, tree, drag };
+  }
+
+  function liftItem(id, label, oneLevel) {
+    const item = document.createXULElement("menuitem");
+    item.id = id;
+    item.setAttribute("label", label);
+    item.addEventListener("command", () => {
+      const branch = contextBranch();
+      if (!branch) return;
+      const { child, parent, tree, drag } = branch;
+      const nextParent = oneLevel && tree.getParent(parent);
+      if (nextParent) {
+        if (!tree.attachTab(child, nextParent, { insertAfter: parent })) return;
+      } else {
+        tree.detachTab(child);
+      }
+      drag._syncSubtreeStripPosition(child);
+    });
+    return item;
+  }
+  const detach = liftItem("textfox-detach-tab", portuguese ? "Desvincular da aba pai" : "Detach from Parent Tab", false);
+  const promote = liftItem("textfox-promote-tab", portuguese ? "Subir um nível" : "Move Up One Level", true);
+
   const attachMenu = document.createXULElement("menu");
   attachMenu.id = "textfox-attach-tab";
   attachMenu.hidden = true;
@@ -455,7 +490,7 @@
   });
   const firstSeparator = document.createXULElement("menuseparator");
   const lastSeparator = document.createXULElement("menuseparator");
-  const section = [firstSeparator, attachMenu, colorMenu, lastSeparator];
+  const section = [firstSeparator, attachMenu, detach, promote, colorMenu, lastSeparator];
   for (const entry of section) entry.hidden = true;
   moveMenu.after(...section);
 
@@ -473,8 +508,9 @@
     }
     attachMenu.disabled = !available || !getParentChoices().length;
     attachMenu.hidden = attachMenu.disabled;
+    detach.hidden = promote.hidden = !contextBranch();
     colorMenu.hidden = !available || !getContextTreeRoot();
-    firstSeparator.hidden = lastSeparator.hidden = attachMenu.hidden && colorMenu.hidden;
+    firstSeparator.hidden = lastSeparator.hidden = attachMenu.hidden && detach.hidden && colorMenu.hidden;
   }, { signal });
 
   // Sine keeps only one unload callback per script and window.

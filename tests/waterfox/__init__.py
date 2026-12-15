@@ -20,8 +20,8 @@ def chrome_script(name):
 # coordinates. Each scenario chooses when to capture its target geometry.
 DRAG_EVENTS = """
 const transfer = new DataTransfer();
-const dragEvent = (type, x, y, shiftKey = false) => new DragEvent(type, {
-  bubbles: true, cancelable: true, dataTransfer: transfer, shiftKey,
+const dragEvent = (type, x, y, shiftKey = false, altKey = false) => new DragEvent(type, {
+  bubbles: true, cancelable: true, dataTransfer: transfer, shiftKey, altKey,
   clientX: x, clientY: y, screenX: window.mozInnerScreenX + x, screenY: window.mozInnerScreenY + y,
 });
 """

@@ -116,6 +116,13 @@ em `about:config` e reinicie o Waterfox.
 >   destino válido com Shift cancela o movimento.
 >   Também é possível vincular uma aba existente com **Tornar filha de**, no menu
 >   de contexto da aba.
+>   Clique com o botão direito em uma aba filha e escolha **Subir um nível**
+>   para colocá-la logo depois do ramo da aba pai. Se o pai já for uma raiz,
+>   a aba se torna independente. **Desvincular da aba pai** leva a aba direto
+>   para a raiz, depois da árvore de origem. Para escolher a posição, segure
+>   **Alt** enquanto arrasta a aba filha e solte entre árvores na mesma janela
+>   e no mesmo grupo. Solte o mouse antes de soltar Alt. Os três comandos
+>   levam todas as descendentes junto, inclusive quando o ramo está recolhido.
 >   Na grade de fixadas, a linha acompanha a posição entre blocos e fileiras.
 >   Para mover sem arrastar, clique com o botão direito na aba e abra
 >   **Mover aba**. Os comandos de uma posição movem a aba entre suas irmãs e levam

@@ -146,11 +146,21 @@
       !(state && service._wouldExceedMaxDepth?.(state, target, child)) ? target : null;
   }
 
+  function isAltDetach(event, dragged) {
+    return event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey &&
+      isTreeAttachmentMove(tabs, event, dragged) &&
+      typeof treeDnD._applyPlacement === "function" &&
+      typeof treeDnD._syncSubtreeStripPosition === "function" &&
+      typeof dragAndDrop.finishAnimateTabMove === "function" &&
+      Boolean(window.gBrowser.TreeTabsService.getParent(treeDnD._getLogicalTab(dragged)));
+  }
+
   function placementBetween(service, previous, next, dragged, event, movingSet) {
     const local = event && isLocalMove(tabs, event, dragged);
     if (event?.shiftKey && isTreeAttachmentMove(tabs, event, dragged)) return null;
     const placement = nativePlacementBetween.call(this, service, previous, next, dragged, event, movingSet);
-    if (!local || !placement?.parent || service.getParent(this._getLogicalTab(dragged))) {
+    if (!local || !placement?.parent ||
+        (service.getParent(this._getLogicalTab(dragged)) && !isAltDetach(event, dragged))) {
       return placement;
     }
 
@@ -249,7 +259,7 @@
   function prepareMovingBranch(event, dragged, data) {
     const origin = branchOrigins.get(data);
     const eligible = origin && typeof data.movingTabsSet?.[Symbol.iterator] === "function" &&
-      !event.shiftKey && !event.ctrlKey && !event.altKey &&
+      !event.shiftKey && !event.ctrlKey && (!event.altKey || isAltDetach(event, dragged)) &&
       isTreeAttachmentMove(tabs, event, dragged) &&
       !treeDnD._isDropIntoPinnedArea?.(tabs, event);
     if (!eligible || movingBranch?.data !== data) clearMovingBranch();
@@ -434,7 +444,7 @@
     // Use the index computed by the browser after its own dragover handler,
     // and keep the native indicator for copies, links and cross-window drops.
     hide();
-    if (event.ctrlKey || event.altKey) clearMovingBranch();
+    if (event.ctrlKey) clearMovingBranch();
     if (getShiftDraggedTab(event)) return;
     const transfer = event.dataTransfer;
     const dragged = transfer?.mozItemCount ? transfer.mozGetDataAt(tabType, 0) : null;
@@ -497,6 +507,20 @@
     return treeDnD._previewDropPlacement(event, dragged)?.parent !== service.getParent(node);
   }
 
+  function detachAtGap(event, dragged) {
+    // Waterfox's native Alt prepareDrop leaves children behind. Apply the
+    // root gap directly, then move the entire subtree in the physical strip.
+    if (treeDnD._isDropIntoPinnedArea(tabs, event)) return;
+    const node = treeDnD._getLogicalTab(dragged);
+    const tree = window.gBrowser.TreeTabsService;
+    const target = dragged._dragData.dropElement;
+    if (target && treeDnD._dropElementContainsAnyTab(target, [node, ...tree.getDescendants(node)])) return;
+    const gap = treeDnD._previewDropPlacement(event, dragged);
+    if (!gap || gap.parent || (gap.insertAfter?.group ?? null) !== (node.group ?? null)) return;
+    dragAndDrop.finishAnimateTabMove();
+    if (treeDnD._applyPlacement(node, gap)) treeDnD._syncSubtreeStripPosition(node);
+  }
+
   window.addEventListener("drop", event => {
     hide();
     clearMovingBranch();
@@ -504,14 +528,16 @@
     const transfer = event.dataTransfer;
     if (!transfer?.mozItemCount || transfer.mozTypesAt(0)[0] !== tabType) return;
     const dragged = transfer.mozGetDataAt(tabType, 0);
+    const detach = isAltDetach(event, dragged);
     if (event.shiftKey) {
-      if (!getShiftDraggedTab(event) || treeDnD.getAttachTarget(tabs, event, dragged)) return;
-    } else if (!wouldChangeParent(event, dragged)) return;
+      if (!getShiftDraggedTab(event) || (!event.altKey && treeDnD.getAttachTarget(tabs, event, dragged))) return;
+    } else if (!detach && !wouldChangeParent(event, dragged)) return;
 
     rejectedDrops.add(dragged._dragData);
     event.preventDefault();
     event.stopImmediatePropagation();
     event.dataTransfer.dropEffect = "move";
+    if (detach) detachAtGap(event, dragged);
   }, { capture: true, signal });
   window.addEventListener("blur", () => {
     hide();

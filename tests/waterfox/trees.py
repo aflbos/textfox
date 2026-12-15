@@ -331,6 +331,75 @@ delete window.textfoxTestTree;
     print("PASS unmodified tree drag keeps a foreign subtree together and reorders at its edge")
 
 
+def check_lift_branch(execute):
+    for action in ("promote", "promote-to-root", "detach", "alt", "alt-collapsed", "cancel"):
+        result = execute("""
+const action = arguments[0];
+const tree = gBrowser.TreeTabsService;
+const ctx = window.TabContextMenu;
+const saved = [ctx.contextTab, ctx.multiselected, ctx.updateContextMenu];
+const menu = document.getElementById("tabContextMenu");
+const detach = document.getElementById("textfox-detach-tab");
+const promote = document.getElementById("textfox-promote-tab");
+const rows = Array.from({length: 8}, () => gBrowser.addTrustedTab("about:blank", {skipAnimation: true}));
+const [root, parent, child, leaf, tail, sibling, peer, outside] = rows;
+const open = (tab, multi = false) => {
+  ctx.contextTab = tab;
+  ctx.multiselected = multi;
+  menu.dispatchEvent(new Event("popupshowing", {bubbles: true}));
+};
+""" + DRAG_EVENTS + """
+try {
+  ctx.updateContextMenu = () => {};
+  for (const [tab, owner] of [[parent, root], [child, parent], [leaf, child], [tail, leaf],
+      [sibling, parent], [peer, root]]) tree.attachTab(tab, owner);
+  open(root);
+  if (!detach.hidden || !promote.hidden) return "root";
+  open(child, true);
+  if (!detach.hidden || !promote.hidden) return "multi";
+  open(child);
+  if (detach.hidden || promote.hidden) return "child";
+  if (action.startsWith("alt") || action === "cancel") {
+    if (action === "alt-collapsed") tree.collapseSubtree(child);
+    const boxes = rows.map(tab => tab.getBoundingClientRect());
+    const send = (type, tab, fraction) => {
+      const box = boxes[rows.indexOf(tab)];
+      tab.dispatchEvent(dragEvent(type, Math.round(box.left + box.width / 2),
+        Math.round(box.top + box.height * fraction), false, true));
+    };
+    send("dragstart", child, 0.5);
+    transfer.dropEffect = "move";
+    send("dragover", child, 0.7);
+    send("dragover", outside, 0.95);
+    if (action.startsWith("alt")) send("drop", outside, 0.95);
+    else transfer.dropEffect = "none";
+    send("dragend", child, 0.5);
+  } else {
+    tree.collapseSubtree(child);
+    const command = item => item.dispatchEvent(new Event("command", {bubbles: true}));
+    command(action === "detach" ? detach : promote);
+    if (action === "promote-to-root") {
+      open(child);
+      command(promote);
+    }
+  }
+  const anchor = action.startsWith("alt") ? outside : ({promote: sibling, cancel: parent}[action] ?? peer);
+  const expectedParent = {promote: root, cancel: parent}[action] ?? null;
+  return [tree.getParent(child) === expectedParent,
+    tree.getParent(leaf) === child, tree.getParent(tail) === leaf,
+    tree.getParent(sibling) === parent, tree.getParent(peer) === root,
+    child._tPos === anchor._tPos + 1, leaf._tPos === child._tPos + 1, tail._tPos === leaf._tPos + 1,
+    ...rows.map(tab => tab._tPos)];
+} finally {
+  [ctx.contextTab, ctx.multiselected, ctx.updateContextMenu] = saved;
+  gBrowser.tabContainer.tabDragAndDrop.finishAnimateTabMove();
+  for (const tab of rows.toReversed()) gBrowser.removeTab(tab, {animate: false});
+}
+""", action)
+        assert isinstance(result, list) and all(result[:8]), (action, result)
+        print("PASS", action, "preserves the entire branch and sibling order")
+
+
 def check_plain_drag_preserves_parent(execute):
     assert execute("""
 const [parent, child, outside] = Array.from({ length: 3 }, () =>

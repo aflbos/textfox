@@ -117,6 +117,7 @@ def main():
         pinned.check_pinned_favicon_cache(execute)
         pinned.check_pinned_row_drop(execute)
         moves.check_tab_move_menu(execute, "vertical")
+        trees.check_lift_branch(execute)
         trees.check_tree_colors(execute)
 
 
