@@ -1,6 +1,83 @@
 (() => {
   "use strict";
 
+  const treeDragMethods = [
+    "getAttachTarget", "_placementBetween", "_isEnabled", "_getLogicalTab",
+    "_isDropIntoPinnedArea", "_previewDropPlacement", "_dropElementContainsAnyTab",
+  ];
+  const treeMethods = [
+    "getParent", "getChildren", "getAncestors", "getDescendants",
+    "_getStateForTab", "_wouldExceedMaxDepth",
+  ];
+  function missingDropMethods(drag, tree) {
+    return treeDragMethods.filter(key => typeof drag?.[key] !== "function")
+      .concat(treeMethods.filter(key => typeof tree?.[key] !== "function"));
+  }
+
+  function blockPlacement(sourceIndex, first, last, group) {
+    const before = sourceIndex > last.elementIndex;
+    const edge = before ? first : last;
+    return { before, edge, target: group ?? edge };
+  }
+
+  function gridOffset(index, reference, columns, movingTabs) {
+    if (!Number.isInteger(index) || !Number.isInteger(reference) ||
+        !Number.isInteger(columns) || columns < 1 || !Array.isArray(movingTabs)) return null;
+    // Native indices include the moving tabs. The destination grid does not.
+    const slot = index - movingTabs.filter(tab => tab.elementIndex < index).length;
+    if (slot < 0) return null;
+    return {
+      column: slot % columns - reference % columns,
+      row: Math.floor(slot / columns) - Math.floor(reference / columns),
+      rowBreak: slot > 0 && slot % columns === 0,
+    };
+  }
+
+  // Geometry uses viewport coordinates. No browser services or DOM reads here.
+  function lineMask(bounds, vertical, edge, start, end) {
+    const nearEdge = vertical ? bounds.top : bounds.left;
+    const farEdge = vertical ? bounds.bottom : bounds.right;
+    const coverStart = Math.max(start, vertical ? bounds.left : bounds.top);
+    const coverEnd = Math.min(end, vertical ? bounds.right : bounds.bottom);
+    if (edge + 1.5 <= nearEdge || edge - 1.5 >= farEdge || coverEnd <= coverStart) {
+      return "none";
+    }
+
+    // The native tab may be in a different stacking context. Cut the line
+    // out behind its painted frame so it remains visible in the gutters.
+    const from = `${coverStart - start}px`;
+    const to = `${coverEnd - start}px`;
+    const direction = vertical ? "to right" : "to bottom";
+    return `linear-gradient(${direction}, currentColor ${from}, transparent ${from} ${to}, currentColor ${to})`;
+  }
+
+  function slotBounds(item, transform, offset, rtl) {
+    const left = item.left - transform.m41 + offset.column * item.width * (rtl ? -1 : 1);
+    const top = item.top - transform.m42 + offset.row * item.height;
+    return { left, top, right: left + item.width, bottom: top + item.height };
+  }
+
+  function indicatorLine(destination, viewport, vertical, rtl, before, rowBreak) {
+    const drawBefore = vertical ? before : before !== rtl;
+    const targetEdge = vertical
+      ? (drawBefore ? destination.top : destination.bottom)
+      : (drawBefore ? destination.left : destination.right);
+    const span = rowBreak ? viewport : destination;
+    const start = vertical ? Math.max(span.left, viewport.left) : Math.max(span.top, viewport.top);
+    const end = vertical ? Math.min(span.right, viewport.right) : Math.min(span.bottom, viewport.bottom);
+    const axisStart = vertical ? viewport.top : viewport.left;
+    const axisEnd = vertical ? viewport.bottom : viewport.right;
+    if (end <= start || axisEnd <= axisStart) return null;
+
+    const edge = Math.max(axisStart, Math.min(targetEdge, axisEnd));
+    return { start, end, edge };
+  }
+
+  if (typeof window === "undefined") {
+    module.exports = { missingDropMethods, blockPlacement, gridOffset, indicatorLine, lineMask, slotBounds };
+    return;
+  }
+
   const tabs = window.gBrowser?.tabContainer;
   if (!tabs || document.getElementById("textfox-tab-drop-position")) {
     return;
@@ -36,7 +113,8 @@
 
   function isLocalMove(container, event, dragged) {
     return container === tabs && dragged?.container === tabs && !dragged.multiselected &&
-      !dragged._dragData?.fromTabList && dragAndDrop?.getDropEffectForTabDrag(event) === "move";
+      !dragged._dragData?.fromTabList && typeof dragAndDrop?.getDropEffectForTabDrag === "function" &&
+      dragAndDrop.getDropEffectForTabDrag(event) === "move";
   }
 
   function isTreeAttachmentMove(container, event, dragged) {
@@ -61,6 +139,7 @@
     if (!event.shiftKey) return null;
 
     const child = this._getLogicalTab(dragged);
+    if (!child) return target;
     const service = window.gBrowser.TreeTabsService;
     const state = service._getStateForTab?.(child)?.state;
     return child.group === target.group && service.getParent(child) !== target &&
@@ -82,10 +161,28 @@
     return replacement;
   }
 
+  function restoreTreeHandlers() {
+    if (treeDnD?.getAttachTarget === getAttachTarget) treeDnD.getAttachTarget = nativeAttachTarget;
+    if (treeDnD?._placementBetween === placementBetween) treeDnD._placementBetween = nativePlacementBetween;
+    treeDnD = nativeAttachTarget = nativePlacementBetween = undefined;
+  }
+
+  let warned = false;
   function installTreeHandlers() {
     const current = window.TreeTabsDnD;
-    if (signal.aborted || !current || typeof current.getAttachTarget !== "function" ||
-        typeof current._placementBetween !== "function") return;
+    if (signal.aborted) return;
+    if (treeDnD && treeDnD !== current) restoreTreeHandlers();
+    const missing = missingDropMethods(current, window.gBrowser.TreeTabsService);
+    if (typeof dragAndDrop?.getDropEffectForTabDrag !== "function") missing.push("getDropEffectForTabDrag");
+    if (missing.length) {
+      restoreTreeHandlers();
+      if (!warned && current && Services.prefs.getBoolPref("textfox.diagnostics", false)) {
+        Services.console.logStringMessage("[Textfox] Tree drop missing " + missing.join(", ") +
+          ". Using native drag handlers.");
+        warned = true;
+      }
+      return;
+    }
     treeDnD = current;
     if (current.getAttachTarget !== getAttachTarget) {
       nativeAttachTarget = current.getAttachTarget;
@@ -133,7 +230,7 @@
   function treeBranchItems(root) {
     const service = window.gBrowser.TreeTabsService;
     const branch = new Set([root, ...service.getDescendants(root)].map(tab => tab.splitview || tab));
-    return tabs.dragAndDropElements.filter(item => branch.has(item));
+    return tabs.dragAndDropElements?.filter(item => branch.has(item)) ?? [];
   }
 
   function restoreBranchTranslations(branch) {
@@ -151,7 +248,8 @@
 
   function prepareMovingBranch(event, dragged, data) {
     const origin = branchOrigins.get(data);
-    const eligible = origin && !event.shiftKey && !event.ctrlKey && !event.altKey &&
+    const eligible = origin && typeof data.movingTabsSet?.[Symbol.iterator] === "function" &&
+      !event.shiftKey && !event.ctrlKey && !event.altKey &&
       isTreeAttachmentMove(tabs, event, dragged) &&
       !treeDnD._isDropIntoPinnedArea?.(tabs, event);
     if (!eligible || movingBranch?.data !== data) clearMovingBranch();
@@ -189,6 +287,8 @@
 
   function getDropBlock(dragged, target) {
     const browser = window.gBrowser;
+    if (typeof browser.isTabGroup !== "function" || typeof browser.isTabGroupLabel !== "function" ||
+        !tabs.dragAndDropElements) return null;
     const group = browser.isTabGroup(target) ? target : target.group;
     const elements = tabs.dragAndDropElements;
     if (group && group !== dragged.group) {
@@ -248,7 +348,7 @@
     if (!block?.items.length) return;
     const first = block.items[0];
     const last = block.items.at(-1);
-    const before = dragged.elementIndex > last.elementIndex;
+    const { before, edge, target } = blockPlacement(dragged.elementIndex, first, last, block.group);
     const vertical = tabs.verticalMode;
     const size = vertical ? data.tabHeight : data.tabWidth;
     const direction = this._rtlMode ? -1 : 1;
@@ -261,9 +361,8 @@
     }
 
     const nativeDrop = { dropElement: data.dropElement, dropBefore: data.dropBefore };
-    data.dropElement = block.group ?? (before ? first : last);
+    data.dropElement = target;
     data.dropBefore = before;
-    const edge = before ? first : last;
     blockDrops.set(data, {
       nativeDrop,
       transforms,
@@ -276,43 +375,14 @@
 
   if (typeof animateTabMove === "function") dragAndDrop._animateTabMove = keepDropBlocksTogether;
 
-  function maskBehindDraggedTab(dragged, vertical, edge, start, end) {
-    const frame = dragged.querySelector(":scope > .tab-stack > .tab-background") ?? dragged;
-    const bounds = frame.getBoundingClientRect();
-    const nearEdge = vertical ? bounds.top : bounds.left;
-    const farEdge = vertical ? bounds.bottom : bounds.right;
-    const coverStart = Math.max(start, vertical ? bounds.left : bounds.top);
-    const coverEnd = Math.min(end, vertical ? bounds.right : bounds.bottom);
-    if (edge + 1.5 <= nearEdge || edge - 1.5 >= farEdge || coverEnd <= coverStart) {
-      return "none";
-    }
-
-    // The native tab may be in a different stacking context. Cut the line
-    // out behind its painted frame so it remains visible in the gutters.
-    const from = `${coverStart - start}px`;
-    const to = `${coverEnd - start}px`;
-    const direction = vertical ? "to right" : "to bottom";
-    return `linear-gradient(${direction}, currentColor ${from}, transparent ${from} ${to}, currentColor ${to})`;
-  }
-
   function getPinnedSlot(data, target, item, rtl) {
     const index = data.animDropElementIndex;
     const columns = dragAndDrop?._maxTabsPerRow;
     const reference = target.currentIndex ?? target.elementIndex;
-    if (!Number.isInteger(index) || !Number.isInteger(reference) || !columns) return null;
-
-    // The native index counts the moved tabs. The new slot does not.
-    const slot = index - data.movingTabs.filter(tab => tab.elementIndex < index).length;
-    const column = slot % columns;
-    const columnDelta = column - reference % columns;
-    const rowDelta = Math.floor(slot / columns) - Math.floor(reference / columns);
+    const offset = gridOffset(index, reference, columns, data.movingTabs);
+    if (!offset) return null;
     const transform = new DOMMatrixReadOnly(getComputedStyle(target).transform);
-    const left = item.left - transform.m41 + columnDelta * item.width * (rtl ? -1 : 1);
-    const top = item.top - transform.m42 + rowDelta * item.height;
-    return {
-      rect: new DOMRect(left, top, item.width, item.height),
-      rowBreak: slot > 0 && column === 0,
-    };
+    return { rect: slotBounds(item, transform, offset, rtl), rowBreak: offset.rowBreak };
   }
 
   function showPosition(dragged, position) {
@@ -336,25 +406,16 @@
       : tabs.arrowScrollbox?.scrollClientRect) ?? tabs.getBoundingClientRect();
     const destination = slot?.rect ?? item;
     const before = position?.before ?? (Boolean(slot) || data.dropBefore);
-    const drawBefore = vertical ? before : before !== rtl;
-    const targetEdge = vertical
-      ? (drawBefore ? destination.top : destination.bottom)
-      : (drawBefore ? destination.left : destination.right);
-    const span = slot?.rowBreak ? viewport : destination;
-    const start = vertical ? Math.max(span.left, viewport.left) : Math.max(span.top, viewport.top);
-    const end = vertical ? Math.min(span.right, viewport.right) : Math.min(span.bottom, viewport.bottom);
-    const axisStart = vertical ? viewport.top : viewport.left;
-    const axisEnd = vertical ? viewport.bottom : viewport.right;
-    if (end <= start) {
-      return false;
-    }
-
-    const edge = Math.max(axisStart, Math.min(targetEdge, axisEnd));
+    const line = indicatorLine(destination, viewport, vertical, rtl, before, slot?.rowBreak);
+    if (!line) return false;
+    const { start, end, edge } = line;
+    const frame = dragged.querySelector(":scope > .tab-stack > .tab-background") ?? dragged;
+    const mask = lineMask(frame.getBoundingClientRect(), vertical, edge, start, end);
     indicator.dataset.axis = vertical ? "vertical" : "horizontal";
     indicator.style.left = `${vertical ? start : edge}px`;
     indicator.style.top = `${vertical ? edge : start}px`;
     indicator.style.setProperty("--textfox-drop-span", `${end - start}px`);
-    indicator.style.maskImage = maskBehindDraggedTab(dragged, vertical, edge, start, end);
+    indicator.style.maskImage = mask;
     return true;
   }
 
@@ -384,7 +445,8 @@
     let position = blockDrops.get(dragged._dragData)?.position;
     if (!position && treeDnD?._isEnabled?.(tabs) && !dragged.pinned && isLocalMove(tabs, event, dragged)) {
       const placement = treeDnD._previewDropPlacement?.(event, dragged);
-      if (rootPlacements.has(placement)) {
+      if (rootPlacements.has(placement) && typeof treeDnD._getMovingSet === "function" &&
+          typeof treeDnD._isPlacementCandidate === "function") {
         const service = window.gBrowser.TreeTabsService;
         const moving = treeDnD._getMovingSet(treeDnD._getLogicalTab(dragged));
         const target = service.getDescendants(placement.insertAfter).findLast(
@@ -455,7 +517,8 @@
     hide();
     clearMovingBranch();
   }, { signal });
-  window.addUnloadListener?.(() => {
+  function cleanup() {
+    if (signal.aborted) return;
     hide();
     clearMovingBranch();
     controller.abort();
@@ -466,11 +529,8 @@
     if (dragAndDrop?._animateTabMove === keepDropBlocksTogether) {
       dragAndDrop._animateTabMove = animateTabMove;
     }
-    if (treeDnD?.getAttachTarget === getAttachTarget) {
-      treeDnD.getAttachTarget = nativeAttachTarget;
-    }
-    if (treeDnD?._placementBetween === placementBetween) {
-      treeDnD._placementBetween = nativePlacementBetween;
-    }
-  });
+    restoreTreeHandlers();
+  }
+  window.addUnloadListener?.(cleanup);
+  window.addEventListener("unload", cleanup, { once: true, signal });
 })();

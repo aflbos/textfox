@@ -48,7 +48,7 @@
   .search-wrapper {
     .search-handoff-button,
     input {
-      border: var(--border-width) solid var(--newtab-border-color) !important;
+      border: var(--tf-border-width) solid var(--newtab-border-color) !important;
       border-radius: var(--tf-rounding) !important;
       box-shadow: none !important;
       &:hover {
@@ -62,7 +62,7 @@
     .tile {
       box-shadow: none !important;
       border-radius: var(--tf-rounding) !important;
-      border: var(--border-width) solid var(--newtab-border-color) !important;
+      border: var(--tf-border-width) solid var(--newtab-border-color) !important;
       &:hover {
         background-color: var(--newtab-element-hover-color) !important;
       }
@@ -74,13 +74,13 @@
   .context-menu {
     box-shadow: none !important;
     border-radius: var(--tf-rounding) !important;
-    border: var(--border-width) solid var(--newtab-border-color) !important;
+    border: var(--tf-border-width) solid var(--newtab-border-color) !important;
   }
 
   /* history */
   .card-outer {
     border-radius: var(--tf-rounding) !important;
-    border: var(--border-width) solid var(--newtab-border-color);
+    border: var(--tf-border-width) solid var(--newtab-border-color);
     .card {
       border-radius: var(--tf-rounding) !important;
     }

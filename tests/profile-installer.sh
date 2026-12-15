@@ -38,16 +38,34 @@ check grep -qx 'my preferences' "$profile/user.js"
 check grep -Fqx '@import url("textfox/userChrome.css");' "$profile/chrome/userChrome.css"
 check grep -Fqx '@import url("textfox/userContent.css");' "$profile/chrome/userContent.css"
 check test -f "$profile/chrome/textfox/icons/tab.svg"
+check test -s "$profile/chrome/textfox/preset.css"
+check test -s "$profile/chrome/textfox/content-config.css"
 printf 'PASS %s\n' "$scenario"
 
 scenario="Update preserves custom configuration and archives the old package"
 printf 'my config\n' > "$profile/chrome/textfox/config.css"
+printf '/* personal about overrides */\n' >> "$profile/chrome/textfox/content-config.css"
 printf 'previous package\n' > "$profile/chrome/textfox/old-marker"
 check install "$profile"
 check grep -qx 'my config' "$profile/chrome/textfox/config.css"
+check grep -Fq 'personal about overrides' "$profile/chrome/textfox/content-config.css"
 check test ! -e "$profile/chrome/textfox/old-marker"
 old_marker=$(find "$profile/chrome/textfox-backups" -name old-marker -type f)
 check grep -qx 'previous package' "$old_marker"
+printf 'PASS %s\n' "$scenario"
+
+scenario="Reinstalling an older package restores its CSS and keeps both overrides"
+previous="$root/previous"
+mkdir -p "$previous/tools"
+cp -R "$repo/chrome" "$repo/user.js" "$repo/tf-install.sh" "$previous/"
+cp "$repo/tools/profile-installer.sh" "$previous/tools/"
+printf '/* previous */\n' > "$previous/chrome/preset.css"
+(repo="$previous"; check install "$profile")
+check grep -Fqx '/* previous */' "$profile/chrome/textfox/preset.css"
+check grep -qx 'my config' "$profile/chrome/textfox/config.css"
+check grep -Fq 'personal about overrides' "$profile/chrome/textfox/content-config.css"
+check install "$profile"
+check cmp "$repo/chrome/preset.css" "$profile/chrome/textfox/preset.css"
 printf 'PASS %s\n' "$scenario"
 
 scenario="Uninstall preserves unrelated files and edited entry points"
@@ -125,7 +143,7 @@ fi
 if [[ -n "${INTERRUPT_FROM:-}" && "$source" == "$INTERRUPT_FROM" && ! -e "$FAIL_MARKER" ]]; then
   "$REAL_MV" "$@" || exit $?
   printf 'interrupted\n' > "$FAIL_MARKER"
-  kill -TERM "$PPID"
+  kill -"${INTERRUPT_SIGNAL:-TERM}" "$PPID"
   exit 0
 fi
 if [[ "$target" == "${FAIL_TARGET:-}" && ! -e "$FAIL_MARKER" ]]; then
@@ -159,6 +177,31 @@ fi
 check test -f "$root/interrupted-marker"
 check grep -qx 'previous package' "$profile/chrome/textfox/old-marker"
 check test ! -e "$profile/chrome/.textfox-profile-lock"
+printf 'PASS %s\n' "$scenario"
+
+scenario="SIGKILL after moving the package recovers edits on retry"
+profile="$root/abrupt"
+mkdir -p "$profile"
+check install "$profile"
+printf 'personal edit\n' > "$profile/chrome/textfox/config.css"
+if REAL_MV="$(command -v mv)" INTERRUPT_FROM="$profile/chrome/textfox" INTERRUPT_SIGNAL=KILL \
+    FAIL_MARKER="$root/killed" PATH="$mock_bin:$PATH" install "$profile"; then
+  printf 'Unexpected success despite SIGKILL\n' >&2
+  exit 1
+fi
+check test -f "$root/killed"
+check test ! -e "$profile/chrome/textfox"
+check install "$profile"
+check grep -qx 'personal edit' "$profile/chrome/textfox/config.css"
+check test ! -e "$profile/chrome/.textfox-profile-lock"
+printf 'PASS %s\n' "$scenario"
+
+scenario="Live installer lock is preserved"
+lock="$profile/chrome/.textfox-profile-lock"
+mkdir -p "$lock/owner-$$-123"
+if install "$profile" 2>/dev/null; then exit 1; fi
+check test -d "$lock/owner-$$-123"
+rmdir "$lock/owner-$$-123" "$lock"
 printf 'PASS %s\n' "$scenario"
 
 scenario="An entry point preset without a managed package stays unowned"
@@ -209,6 +252,52 @@ check bash "$release/tf-install.sh" "$profile" </dev/null
 check cmp -s "$config" "$root/personal.css"
 printf 'PASS %s\n' "$scenario"
 
+scenario="Incomplete updates leave the active package and both entry points unchanged"
+cp -R "$profile/chrome/textfox" "$root/snapshot"
+inventory="$release/chrome/required-files.txt"
+cp "$inventory" "$root/inventory"
+for first in animations.css browser.css; do
+  printf '2\n%s\nanimations.css\n' "$first" > "$inventory"
+  if bash "$release/tf-install.sh" "$profile" </dev/null >"$root/log" 2>&1; then
+    printf 'Accepted invalid inventory\n' >&2
+    exit 1
+  fi
+  check grep -Fq 'required-files.txt order' "$root/log"
+  check diff -r "$root/snapshot" "$profile/chrome/textfox"
+done
+cp "$root/inventory" "$inventory"
+for name in tabs.css userContent.css; do
+  mv "$release/chrome/$name" "$root/saved"
+  awk -v omit="$name" 'NR == 1 {print $1 - 1; next} {sub(/\r$/, "")} $0 != omit' "$root/inventory" > "$inventory"
+  if bash "$release/tf-install.sh" "$profile" </dev/null >"$root/log" 2>&1; then
+    printf 'Accepted inventory without %s\n' "$name" >&2
+    exit 1
+  fi
+  check grep -Fq 'Wrong required-files.txt' "$root/log"
+  check diff -r "$root/snapshot" "$profile/chrome/textfox"
+  check grep -Fqx '@import url("textfox/userChrome.css");' "$profile/chrome/userChrome.css"
+  check grep -Fqx '@import url("textfox/userContent.css");' "$profile/chrome/userContent.css"
+  mv "$root/saved" "$release/chrome/$name"
+done
+cp "$root/inventory" "$inventory"
+for name in tabs.css content/about.css icons/tab.svg; do
+  file="$release/chrome/$name"
+  mv "$file" "$root/saved"
+  for condition in missing empty; do
+    if [[ $condition == empty ]]; then : > "$file"; fi
+    if bash "$release/tf-install.sh" "$profile" </dev/null >"$root/log" 2>&1; then
+      printf 'Accepted %s %s\n' "$condition" "$name" >&2
+      exit 1
+    fi
+    check grep -Fq "$name" "$root/log"
+    check diff -r "$root/snapshot" "$profile/chrome/textfox"
+    check grep -Fqx '@import url("textfox/userChrome.css");' "$profile/chrome/userChrome.css"
+    check grep -Fqx '@import url("textfox/userContent.css");' "$profile/chrome/userContent.css"
+  done
+  mv "$root/saved" "$file"
+done
+printf 'PASS %s\n' "$scenario"
+
 scenario="Unknown legacy configuration survives the first baseline and later updates"
 rm -- "$profile/chrome/textfox/.textfox-default-config.css"
 printf '/* older personal config */\n' > "$config"
@@ -218,4 +307,30 @@ check cmp -s "$config" "$root/legacy-personal.css"
 check cmp -s "$profile/chrome/textfox/.textfox-default-config.css" "$release/chrome/config.css"
 check bash "$release/tf-install.sh" "$profile" </dev/null
 check cmp -s "$config" "$root/legacy-personal.css"
+printf 'PASS %s\n' "$scenario"
+
+scenario="Invalid optional preferences block publication only when requested"
+fresh="$root/fresh"
+mkdir "$fresh"
+for invalid in empty missing incomplete disabled; do
+  case "$invalid" in
+    empty) : > "$release/user.js" ;;
+    missing) mv "$release/user.js" "$root/empty.js" ;;
+    incomplete) grep -v 'svg.context-properties' "$repo/user.js" > "$release/user.js" ;;
+    disabled) sed 's/true/false/g' "$repo/user.js" > "$release/user.js" ;;
+  esac
+  if bash "$release/tf-install.sh" "$fresh" <<< y >"$root/log" 2>&1; then
+    printf 'Accepted %s user.js\n' "$invalid" >&2
+    exit 1
+  fi
+  check grep -Fq user.js "$root/log"
+  for file in user.js chrome/textfox chrome/userChrome.css chrome/userContent.css; do
+    check test ! -e "$fresh/$file"
+  done
+done
+check bash "$release/tf-install.sh" "$fresh" <<< n
+check test ! -e "$fresh/user.js"
+printf 'personal\n' > "$fresh/user.js"
+check bash "$release/tf-install.sh" "$fresh" <<< y
+check grep -Fxq personal "$fresh/user.js"
 printf 'PASS %s\n' "$scenario"

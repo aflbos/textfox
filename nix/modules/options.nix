@@ -68,7 +68,25 @@ in
           / /_/  __/>  </ /_/ __/ /_/ />  <
           \__/\___/_/|_|\__/_/  \____/_/|_|
         '';
-        apply = p: replaceStrings [ "\n" "\\" ] [ "\\A" "\\\\" ] p;
+        # The space terminates the CSS hex escape, including before A-F or 0-9.
+        apply =
+          replaceStrings
+            [
+              "\r\n"
+              "\r"
+              "\n"
+              (builtins.fromJSON ''"\f"'')
+              "\\"
+              "\""
+            ]
+            [
+              "\\A "
+              "\\A "
+              "\\A "
+              "\\A "
+              "\\\\"
+              "\\\""
+            ];
         description = "ASCII logo used for new tab page";
       };
 
@@ -211,6 +229,17 @@ in
         type = str;
         default = "150ms";
         description = "Duration of tab, urlbar, status bar and menu animations";
+      };
+    };
+
+    iconPrefs = mkOption {
+      readOnly = true;
+      visible = false;
+      type = lib.types.attrsOf bool;
+      default = {
+        "shyfox.enable.ext.mono.toolbar.icons" = cfg.icons.toolbar.extensions.enable;
+        "shyfox.enable.ext.mono.context.icons" = cfg.icons.context.extensions.enable;
+        "shyfox.enable.context.menu.icons" = cfg.icons.context.firefox.enable;
       };
     };
 

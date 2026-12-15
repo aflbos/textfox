@@ -13,6 +13,10 @@ import tempfile
 import time
 
 
+if not __debug__:
+    raise SystemExit("Textfox tests require assertions. Disable -O and unset PYTHONOPTIMIZE.")
+
+
 def browser_argument(description, *, smoke_option=False):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("browser", type=Path, help="Path to the Firefox or Waterfox executable")
@@ -48,7 +52,7 @@ def receive(stream):
 
 
 @contextmanager
-def gecko_profile(browser, *, preferences=None, theme_dir=None):
+def gecko_profile(browser, *, preferences=None, theme_dir=None, command_timeout=15):
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
@@ -107,12 +111,22 @@ def gecko_profile(browser, *, preferences=None, theme_dir=None):
                             raise RuntimeError(error)
                         return result
 
-                    def execute(script, *args):
+                    def execute(script, *args, content_url=None):
+                        if content_url is not None:
+                            command("Marionette:SetContext", {"value": "content"})
+                            try:
+                                command("WebDriver:Navigate", {"url": content_url})
+                                return execute(script, *args)
+                            finally:
+                                command("Marionette:SetContext", {"value": "chrome"})
                         return command("WebDriver:ExecuteScript", {
                             "script": script, "args": args, "newSandbox": True, "sandbox": "system",
                         })["value"]
 
+                    # A fresh profile can take longer to initialize than a normal command.
+                    connection.settimeout(45)
                     command("WebDriver:NewSession", {"capabilities": {"alwaysMatch": {}}})
+                    connection.settimeout(command_timeout)
                     command("Marionette:SetContext", {"value": "chrome"})
                     try:
                         yield work, profile, execute

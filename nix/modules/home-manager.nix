@@ -14,6 +14,7 @@ let
         "userChrome.css"
         "userContent.css"
         "config.css"
+        "content-config.css"
       ];
   };
 
@@ -35,13 +36,12 @@ let
           "${chrome}/${file}" = lib.mkIf custom { target = "${chrome}/profile-${file}"; };
           "${chrome}/textfox-entry-${file}" = {
             target = "${chrome}/${file}";
-            text =
-              ''
-                @import url("textfox-${file}");
-              ''
-              + lib.optionalString custom ''
-                @import url("profile-${file}");
-              '';
+            text = ''
+              @import url("textfox-${file}");
+            ''
+            + lib.optionalString custom ''
+              @import url("profile-${file}");
+            '';
           };
         };
     in
@@ -51,7 +51,17 @@ let
           source = assets;
           recursive = true;
         };
-        "${chrome}/config.css".text = cfg.configCss;
+        # Both generated files use the same structured settings.
+        "${chrome}/content-config.css".text = ''
+          @-moz-document url-prefix("about:") {
+          ${cfg.configCss}
+          }
+        '';
+        "${chrome}/config.css".text = ''
+          @-moz-document url-prefix("chrome:"), url-prefix("about:") {
+          ${cfg.configCss}
+          }
+        '';
       }
       (entryFiles "userChrome")
       (entryFiles "userContent")
@@ -84,7 +94,10 @@ in
       enable = true;
       profiles = lib.mkMerge (
         map (profile: {
-          "${profile}".extraConfig = builtins.readFile ../../user.js;
+          "${profile}" = {
+            extraConfig = builtins.readFile ../../user.js;
+            settings = lib.mapAttrs (_: lib.mkDefault) cfg.iconPrefs;
+          };
         }) cfg.profiles
       );
     };

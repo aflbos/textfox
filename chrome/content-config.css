@@ -1,0 +1,8 @@
+/* Put personal about-page overrides here, inside the document block.
+ * Keep browser UI selectors and imports in config.css.
+ */
+@-moz-document url-prefix("about:") {
+  :root {
+    /* Example: --tf-border-width: 3px; */
+  }
+}

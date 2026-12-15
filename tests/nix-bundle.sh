@@ -42,9 +42,16 @@ extra=$(line_number '/* extra chrome */' "$chrome")
 about=$(line_number '@-moz-document url-prefix(about:)' "$content")
 newtab=$(line_number '@-moz-document url("about:home")' "$content")
 config=$(line_number '--tf-font-size: 21px;' "$content")
+scope=$(line_number '@-moz-document url-prefix("about:") {' "$content")
 extra=$(line_number '/* extra content */' "$content")
-(( about < newtab && newtab < config && config < extra ))
+(( about < newtab && newtab < scope && scope < config && config < extra ))
+sed -n "$((config + 1)),${extra}p" "$content" | grep -Fxq '}'
 
-test -f "$fixture/out/icons/book.svg"
+while IFS= read -r asset; do
+    asset=${asset%$'\r'}
+    if [[ $asset == icons/* ]]; then
+        cmp "chrome/$asset" "$fixture/out/$asset"
+    fi
+done < chrome/required-files.txt
 grep -Fq "url(\"file://$fixture/out/icons/book.svg\")" "$chrome"
 printf 'Nix CSS bundle checks passed.\n'

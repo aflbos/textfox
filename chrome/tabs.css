@@ -168,6 +168,18 @@ tab-group {
   background-color: color-mix(in srgb, currentColor 12%, transparent) !important;
 }
 
+/* Keep Gecko's selected background when the theme supplies a color pair. */
+:root[lwtheme]:not([style*="--tab-background-color-selected:"], [style*="--toolbar-background-color:"])
+  .tabbrowser-tab[visuallyselected] > .tab-stack > .tab-background {
+  background-color: color-mix(in srgb, var(--lwt-text-color, CanvasText) 12%, var(--tf-bg)) !important;
+}
+
+/* When only toolbar text is specified, Gecko can inherit it onto a dark frame. */
+:root[lwtheme][style*="--toolbar-text-color:"]:not([style*="--toolbar-background-color:"], [style*="--tab-selected-textcolor:"])
+  #tabbrowser-tabs .tabbrowser-tab[visuallyselected] .tab-label {
+  color: var(--lwt-text-color, CanvasText) !important;
+}
+
 /* The active tab keeps a thicker edge even while another tab is hovered. */
 .tabbrowser-tab[visuallyselected] > .tab-stack > .tab-background {
   border-color: var(--textfox-tab-group-border, var(--tf-accent)) !important;
@@ -183,6 +195,12 @@ tab-group {
 #tabbrowser-tabs[tablist-has-focus] .tablist-keyboard-focus > .tab-stack > .tab-background {
   outline: 2px dashed var(--focus-outline-color, currentColor) !important;
   outline-offset: -5px !important;
+}
+
+:root[lwtheme]:is([style*="--tab-background-color-selected:"], [style*="--toolbar-background-color:"])
+  #tabbrowser-tabs .tabbrowser-tab[visuallyselected] > .tab-stack > .tab-background {
+  outline-color: var(--tab-selected-textcolor, var(--tab-selected-text-color, currentColor)) !important;
+  outline-color: contrast-color(var(--tab-background-color-selected)) !important;
 }
 
 #textfox-tab-drop-position:not([hidden]) {
@@ -207,6 +225,8 @@ tab-group {
 /* Restored tabs may have an SVG of the entire page instead of a screenshot.
    Keep the top of that SVG at full width and clip the rest to a 16:9 preview. */
 #tab-preview-panel .tab-preview-thumbnail-container:has(> svg) {
+  /* Let short wireframes shrink below the native 2:1 box. */
+  aspect-ratio: auto !important;
   max-block-size: 148px;
   overflow: hidden;
 

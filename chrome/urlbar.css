@@ -5,6 +5,15 @@
   text-align: center;
 }
 
+/* The transparent field shares its backdrop with the toolbar. */
+:root[lwtheme] #urlbar-input {
+  color: var(--lwt-text-color, CanvasText) !important;
+}
+
+:root[lwtheme][style*="--toolbar-background-color:"] #urlbar-input {
+  color: var(--toolbar-text-color, CanvasText) !important;
+}
+
 #urlbar-background, .urlbar-background {
   background-color: transparent !important;
   border: unset !important;

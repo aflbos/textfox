@@ -2,23 +2,62 @@ name: Test Waterfox Chrome
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'codex/phase-6-validation']
+    tags: ['v*']
   pull_request:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: '17 5 * * 1'
 
 permissions:
   contents: read
 
 jobs:
   waterfox-smoke:
+    name: Waterfox ${{ matrix.version }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: '6.7.9'
+            build: '20261122144342'
+            sha256: b528cca5e96a2d9676b021277c1cb632f9e10dbfa27e845866278754e0c8c5b6
+            baseline: true
+          - version: '6.7.10'
+            sha256: e22b00ec2c52b53d8d82791472a0e7d36c82ee8ef88f7aa6c112577453aaaeb7
+            baseline: false
     env:
-      WATERFOX_VERSION: '6.7.9'
-      WATERFOX_SHA256: b528cca5e96a2d9676b021277c1cb632f9e10dbfa27e845866278754e0c8c5b6
+      WATERFOX_VERSION: ${{ matrix.version }}
+      WATERFOX_SHA256: ${{ matrix.sha256 }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 2
+      - name: Check syntax, Node and Python contracts
+        if: matrix.baseline
+        run: python3 -B tests/check.py
+      - name: Verify release tag and record source revision
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          test "$GITHUB_REF_NAME" = "v$(node -p "require('./theme.json').version")"
+      - name: Rebuild and verify release candidate
+        if: matrix.baseline && github.event_name != 'pull_request'
+        run: |
+          python3 tools/release.py "$RUNNER_TEMP/release"
+          python3 tools/release.py "$RUNNER_TEMP/release" --verify
+          cd "$RUNNER_TEMP/release"
+          sha256sum --check SHA256SUMS
+      - name: Archive verified candidate
+        if: matrix.baseline && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: textfox-candidate-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release/*
+          retention-days: 30
+          if-no-files-found: error
       - name: Download Waterfox
         run: |
           archive="$RUNNER_TEMP/waterfox.tar.bz2"
@@ -32,3 +71,56 @@ jobs:
         run: python3 -u tests/waterfox-chrome.py --smoke "$RUNNER_TEMP/waterfox/waterfox"
       - name: Check profile installation in Gecko
         run: python3 -u tests/nix-profile-gecko.py "$RUNNER_TEMP/waterfox/waterfox"
+      - name: Run the full Waterfox interface suite
+        if: github.event_name != 'pull_request'
+        run: python3 -u tests/waterfox-chrome.py "$RUNNER_TEMP/waterfox/waterfox"
+      - name: Check keyboard focus and painted contrast at both scales
+        run: python3 -u tests/browser-accessibility.py "$RUNNER_TEMP/waterfox/waterfox"
+      - name: Check accessible controls and drag in forced colors at both scales and orientations
+        run: python3 -u tests/gecko-accessibility.py "$RUNNER_TEMP/waterfox/waterfox"
+      - name: Measure tree operations and script retention
+        if: matrix.baseline && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/codex/phase-6-validation')
+        id: benchmarks
+        run: |
+          browser="$RUNNER_TEMP/waterfox/waterfox"
+          reports="$RUNNER_TEMP/benchmarks"
+          cycles=200
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then cycles=2000; fi
+          measure() {
+            local dir="$1"
+            python3 -u tests/waterfox-benchmark.py "$browser" --json "$dir/performance.json"
+            python3 -u tests/waterfox-memory.py "$browser" --json "$dir/memory.json"
+            python3 -u tests/waterfox-memory.py "$browser" --extended --cycles "$cycles" --json "$dir/extended.json"
+          }
+          previous=""
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/codex/phase-6-validation ]]; then
+            previous="$RUNNER_TEMP/textfox-previous"
+            git worktree add --detach "$previous" HEAD^
+          fi
+          for round in 1 2 3; do
+            if [[ -d "$previous" ]]; then
+              (cd "$previous" && measure "$reports/previous/run-$round")
+            fi
+            measure "$reports/run-$round"
+          done
+          checks=(--expect-run "$GITHUB_RUN_ID" --expect-build "${{ matrix.build }}")
+          python3 tests/benchmark-summary.py "${checks[@]}" --expect-revision "$(git rev-parse HEAD)" \
+            --expect-schema 2 --expect-attempt "$GITHUB_RUN_ATTEMPT" "$reports"/run-{1,2,3} > "$reports/summary.md"
+          if [[ -d "$previous" ]]; then
+            if [[ -f "$previous/tests/benchmark_contract.py" ]]; then
+              checks+=(--expect-schema 2 --expect-attempt "$GITHUB_RUN_ATTEMPT")
+            else
+              checks+=(--expect-schema 1)
+            fi
+            python3 tests/benchmark-summary.py "${checks[@]}" --expect-revision "$(git rev-parse HEAD^)" \
+              "$reports/previous"/run-{1,2,3} >> "$reports/summary.md"
+          fi
+          cat "$reports/summary.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Archive benchmark history
+        if: steps.benchmarks.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: waterfox-benchmarks-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/benchmarks/
+          retention-days: 90
+          if-no-files-found: error

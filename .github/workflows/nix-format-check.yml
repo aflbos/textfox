@@ -2,19 +2,24 @@ name: Check Nix Distribution
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'codex/phase-6-validation']
+    tags: ['v*']
   pull_request:
     branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '17 5 * * 1'
+
+permissions:
+  contents: read
 
 jobs:
   nix-format:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@main
-      - name: Check Nix formatting with nixfmt
-        run: nix run nixpkgs#nixfmt-tree -- --ci
+        uses: DeterminateSystems/nix-installer-action@c8249a3f7a40404c74628cf4686960563414c544
       - name: Parse the Nix flake and modules
         run: |
           nix-instantiate --parse flake.nix >/dev/null
@@ -29,5 +34,30 @@ jobs:
         run: nix build --impure --no-link --print-build-logs --file tests/home-manager.nix
       - name: Evaluate the flake and build the wrapped Firefox
         run: nix flake check --no-update-lock-file --print-build-logs
+      - name: Launch the NixOS wrapper with a disposable offline profile
+        run: |
+          wrapper=$(nix build --no-link --print-out-paths --no-update-lock-file .#checks.x86_64-linux.nixosWrapper)
+          python3 tests/nix-wrapper.py "$wrapper/bin/firefox"
+      - name: Test the source theme directly in Firefox
+        run: |
+          firefox=$(nix build --inputs-from . --no-link --print-out-paths nixpkgs#firefox)
+          python3 -u tests/browser-accessibility.py "$firefox/bin/firefox"
+          python3 -u tests/nix-profile-gecko.py "$firefox/bin/firefox"
+      - name: Test Firefox ESR compatibility
+        run: |
+          nix build --inputs-from . --out-link "$RUNNER_TEMP/esr" nixpkgs#firefox-esr
+          ls -l "$RUNNER_TEMP/esr/bin/"
+          browser="$RUNNER_TEMP/esr/bin/firefox-esr"
+          if [[ ! -x "$browser" ]]; then browser="$RUNNER_TEMP/esr/bin/firefox"; fi
+          test -x "$browser"
+          python3 -u tests/browser-accessibility.py "$browser"
+          python3 -u tests/nix-profile-gecko.py "$browser"
       - name: Build the stylesheet package
         run: nix build --no-link --no-update-lock-file --print-build-logs .#default
+      - name: Check Nix formatting with nixfmt
+        if: ${{ !cancelled() }}
+        run: |
+          nix run --inputs-from . nixpkgs#nixfmt-tree -- --ci || {
+            git diff -- '*.nix'
+            exit 1
+          }

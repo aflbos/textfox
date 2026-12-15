@@ -1,19 +1,38 @@
 (() => {
   "use strict";
 
-  const { PrivateBrowsingUtils } = ChromeUtils.importESModule(
-    "resource://gre/modules/PrivateBrowsingUtils.sys.mjs"
-  );
+  function unavailable(reason) {
+    if (Services.prefs.getBoolPref("textfox.diagnostics", false)) {
+      Services.console.logStringMessage("[Textfox] Pinned favicons missing " + reason + ". Keeping native icons.");
+    }
+  }
+
   const browser = window.gBrowser;
-  if (!browser || PrivateBrowsingUtils.isWindowPrivate(window)) return;
+  if (!browser?.tabContainer) return unavailable("tabContainer");
+  for (const method of ["addTabsProgressListener", "removeTabsProgressListener", "getTabForBrowser"]) {
+    if (typeof browser[method] !== "function") return unavailable(method);
+  }
   const tabs = browser.tabContainer;
   const activeAttribute = "textfox-pinned-favicons-active";
   if (tabs.hasAttribute(activeAttribute)) return;
 
-  const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs");
-  const { getMozRemoteImageURL } = ChromeUtils.importESModule(
-    "moz-src:///toolkit/modules/FaviconUtils.sys.mjs"
-  );
+  let PlacesUtils, getMozRemoteImageURL;
+  try {
+    const { PrivateBrowsingUtils } = ChromeUtils.importESModule(
+      "resource://gre/modules/PrivateBrowsingUtils.sys.mjs"
+    );
+    if (PrivateBrowsingUtils.isWindowPrivate(window)) return;
+    ({ PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs"));
+    ({ getMozRemoteImageURL } = ChromeUtils.importESModule("moz-src:///toolkit/modules/FaviconUtils.sys.mjs"));
+    if (typeof getMozRemoteImageURL !== "function") return unavailable("getMozRemoteImageURL");
+    if (typeof PlacesUtils.favicons?.getFaviconForPage !== "function") return unavailable("getFaviconForPage");
+    for (const method of ["addListener", "removeListener"]) {
+      if (typeof PlacesUtils.observers?.[method] !== "function") return unavailable("Places observers." + method);
+    }
+  } catch {
+    // Without the privacy check or the image decoder, leave native icons untouched.
+    return unavailable("privacy or favicon module");
+  }
   const controller = new AbortController();
   const { signal } = controller;
   const pending = new WeakMap();
@@ -47,17 +66,18 @@
         const icon = await PlacesUtils.favicons.getFaviconForPage(uri, displaySize);
         if (signal.aborted || pending.get(tab) !== request || !tab.isConnected) return;
         const native = tab.querySelector(".tab-icon-image");
-        if (!icon || icon.width < size || icon.width <= native?.naturalWidth) return;
+        if (!icon || icon.width < size || icon.width <= native?.naturalWidth) return clear(tab);
         data = icon.dataURI.spec;
       }
-      if (!data.startsWith("data:image/")) return;
+      if (!data.startsWith("data:image/")) return clear(tab);
 
       // Let Gecko re-encode cached website images outside the browser UI process.
       const safeURL = getMozRemoteImageURL(data, { size: displaySize });
       tab.style.setProperty("--textfox-pinned-favicon", `url(${CSS.escape(safeURL)})`);
       tab.setAttribute("textfox-hd-favicon", "");
     } catch {
-      // Browsing history or icon decoding can be unavailable. Keep the browser's icon.
+      // A late failure must not clear a newer icon or touch an unloaded tab.
+      if (!signal.aborted && pending.get(tab) === request && tab.isConnected) clear(tab);
     }
   }
 

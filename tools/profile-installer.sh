@@ -42,7 +42,21 @@ fi
 [[ -d "$chrome" && ! -L "$chrome" ]] || fail "Expected a regular chrome directory: $chrome"
 
 lock="$chrome/.textfox-profile-lock"
-mkdir -- "$lock" 2>/dev/null || fail "Cannot reserve the profile. Check for another installer or a stale lock at $lock"
+# A unique owner directory lets only one contender retire a dead process.
+# Refuse unknown locks and permission errors instead of guessing ownership.
+if ! mkdir -- "$lock" 2>/dev/null; then
+  [[ -d "$lock" && ! -L "$lock" ]] || fail "Invalid profile lock: $lock"
+  owners=("$lock"/owner-*)
+  [[ ${#owners[@]} == 1 && -d ${owners[0]} && ! -L ${owners[0]} &&
+     ${owners[0]##*/} =~ ^owner-([1-9][0-9]{0,8})-[0-9]+$ ]] || fail "Check unknown lock at $lock"
+  pid=${BASH_REMATCH[1]}
+  if reason=$(LC_ALL=C kill -0 "$pid" 2>&1) || [[ $reason != *"No such process"* ]]; then
+    fail "Cannot reserve profile. Check installer PID $pid at $lock"
+  fi
+  rmdir -- "${owners[0]}" && rmdir -- "$lock" && mkdir -- "$lock" || fail "Profile lock changed: $lock"
+fi
+owner="$lock/owner-$$-$RANDOM"
+mkdir -- "$owner"
 
 archive=""
 saved=()
@@ -92,10 +106,13 @@ finish() {
         printf 'Automatic recovery was incomplete. Review files in %s\n' "$archive" >&2
       fi
     fi
+    if (( ! recovery_failed )) && [[ -d "$archive/.in-progress" ]]; then
+      rmdir -- "$archive/.in-progress" || result=1
+    fi
     rmdir -- "$pending" "$previous" "$archive" 2>/dev/null || true
     if [[ -d "$archive" ]]; then printf 'Files saved in %s\n' "$archive"; fi
   fi
-  rmdir -- "$lock" 2>/dev/null || true
+  rmdir -- "$owner" "$lock" 2>/dev/null || true
   return "$result"
 }
 trap finish EXIT
@@ -110,6 +127,50 @@ is_owned_entry_point() {
   local path="$chrome/$1"
   [[ -f "$path" && ! -L "$path" ]] && cmp -s "$path" <(write_entry_point "$1")
 }
+
+backups="$chrome/textfox-backups"
+if path_exists "$backups" && [[ ! -d "$backups" || -L "$backups" ]]; then
+  fail "Expected a regular backup directory: $backups"
+fi
+
+# SIGKILL and power loss bypass EXIT. Only restore missing destinations from
+# a marked transaction. A published package wins over its archived predecessor.
+resume_interrupted() {
+  local run=$1 old="$1/previous" name target
+  [[ ${run##*/} =~ ^[0-9]{8}-[0-9]{6}\.[a-zA-Z0-9]{8}$ &&
+     -d "$run" && ! -L "$run" && -d "$old" && ! -L "$old" &&
+     -d "$run/.in-progress" && ! -L "$run/.in-progress" ]] || fail "Check incomplete backup: $run"
+  if path_exists "$old/textfox"; then
+    [[ -d "$old/textfox" && ! -L "$old/textfox" && -f "$old/textfox/.textfox-managed" &&
+       ! -L "$old/textfox/.textfox-managed" ]] &&
+      grep -Fqx "$marker" "$old/textfox/.textfox-managed" || fail "Check archived package: $run"
+    if ! path_exists "$package"; then
+      move_without_replace "$old/textfox" "$package"
+    elif [[ ! -f "$package/.textfox-managed" || -L "$package" || -L "$package/.textfox-managed" ]] ||
+        ! grep -Fqx "$marker" "$package/.textfox-managed"; then
+      fail "Package conflict during recovery: $run"
+    fi
+  fi
+  for name in userChrome.css userContent.css user.js; do
+    if path_exists "$old/$name"; then
+      [[ -f "$old/$name" && ! -L "$old/$name" ]] || fail "Check archived file: $old/$name"
+      if [[ "$name" == user.js ]]; then
+        [[ -d "$package" && ! -L "$package" && -f "$package/.textfox-user.js" && ! -L "$package/.textfox-user.js" ]] &&
+          cmp -s "$old/$name" "$package/.textfox-user.js" || fail "Unverified preferences in $run"
+      else
+        cmp -s "$old/$name" <(write_entry_point "$name") || fail "Unverified stylesheet in $run"
+      fi
+      target=$(active_path "$name")
+      move_without_replace "$old/$name" "$target" || fail "Recovery conflict: $target. Check $run"
+    fi
+  done
+  rmdir -- "$run/.in-progress"
+  printf 'Recovered interrupted transaction in %s\n' "$run"
+}
+
+for record in "$backups"/*/.in-progress; do
+  if path_exists "$record"; then resume_interrupted "${record%/*}"; fi
+done
 
 managed=false
 if path_exists "$package"; then
@@ -139,15 +200,11 @@ else
   done
 fi
 
-backups="$chrome/textfox-backups"
-if path_exists "$backups" && [[ ! -d "$backups" || -L "$backups" ]]; then
-  fail "Expected a regular backup directory: $backups"
-fi
 mkdir -p -- "$backups"
 archive=$(mktemp -d "$backups/$(date +%Y%m%d-%H%M%S).XXXXXXXX")
 pending="$archive/pending"
 previous="$archive/previous"
-mkdir -- "$pending" "$previous"
+mkdir -- "$pending" "$previous" "$archive/.in-progress"
 
 save_active() {
   local name=$1
@@ -164,6 +221,16 @@ publish() {
   move_without_replace "$pending/$name" "$(active_path "$name")"
 }
 
+sha256_stream() {
+  if command -v sha256sum >/dev/null; then
+    sha256sum
+  elif command -v shasum >/dev/null; then
+    shasum -a 256
+  else
+    return 1
+  fi
+}
+
 config_is_unmodified() {
   local config="$package/config.css" baseline="$package/.textfox-default-config.css" digest
   [[ -f "$config" && ! -L "$config" ]] || return 1
@@ -174,13 +241,7 @@ config_is_unmodified() {
 
   # Managed releases before baselines shipped two defaults (0781c3c and
   # b5652e7). Match only those exact bytes, with either Git checkout EOL.
-  if command -v sha256sum >/dev/null; then
-    digest=$(sha256sum < "$config") || return 1
-  elif command -v shasum >/dev/null; then
-    digest=$(shasum -a 256 < "$config") || return 1
-  else
-    return 1
-  fi
+  digest=$(sha256_stream < "$config") || return 1
   case "${digest%% *}" in
     1bcaee64f8e64944f7bb26d0e000e7e3124f02fb4d0048e913a8db866c103c5f|113742c58271d2e7378ba9040cf8e1a732c7ca3b8759c837e0ba448d66a03cac) return 0 ;;
     f30b83488f9bc7fb9115f4c36e4cdb659a629505ec96ea3f6fec38419e3555c8|cd992a14491780f9a462fa627d56595e820949e2a99fc983ac34efab337072cc) return 0 ;;
@@ -188,7 +249,8 @@ config_is_unmodified() {
   esac
 }
 
-if [[ "$operation" == uninstall ]]; then
+publish_removal() {
+  local name
   for name in userChrome.css userContent.css; do
     if is_owned_entry_point "$name"; then
       save_active "$name"
@@ -203,37 +265,105 @@ if [[ "$operation" == uninstall ]]; then
   fi
   save_active textfox
   printf 'textfox removed from %s\n' "$profile"
+}
+
+if [[ "$operation" == uninstall ]]; then
+  publish_removal
   exit 0
 fi
 
-cp -R -- "$repo/chrome" "$pending/textfox"
-printf '%s\n' "$marker" > "$pending/textfox/.textfox-managed"
-cp -- "$pending/textfox/config.css" "$pending/textfox/.textfox-default-config.css"
-if $managed && path_exists "$package/config.css" && ! config_is_unmodified; then
-  cp -P -- "$package/config.css" "$pending/textfox/config.css"
-fi
+# Check the distributed files before restoring any personal overrides.
+validate_package() {
+  # Generated by tools/release.py --inventory. Bind this installer to the full path list.
+  local inventory_sha256=cfeb8cd1d719d3c4948b79319d77e7abd343fb04928303c44a0f4576b66ea04e
+  local package_path='^((content|icons)/)?[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$'
+  local digest canonical=''
+  local dir=$1 list="$1/required-files.txt" count name file seen=0 previous='' LC_ALL=C
+  [[ -f "$list" && ! -L "$list" && -s "$list" ]] || fail "Missing required-files.txt"
+  {
+    IFS= read -r count || fail "Invalid required-files.txt"
+    count=${count%$'\r'}
+    [[ $count =~ ^[1-9][0-9]*$ ]] || fail "Invalid required-files.txt count"
+    canonical="$count"$'\n'
+    while IFS= read -r name || [[ -n "$name" ]]; do
+      name=${name%$'\r'}
+      [[ $name =~ $package_path ]] || fail "Invalid package path: $name"
+      [[ $name > $previous && $name != required-files.txt ]] || fail "Invalid required-files.txt order: $name"
+      previous=$name
+      canonical+="$name"$'\n'
+      file="$dir/$name"
+      [[ -f "$file" && ! -L "$file" && -s "$file" ]] || fail "Missing or empty package file: $name"
+      ((seen += 1))
+    done
+  } < "$list"
+  [[ $seen == "$count" ]] || fail "Incomplete required-files.txt"
+  digest=$(printf '%s' "$canonical" | sha256_stream) || fail "Cannot verify required-files.txt: need sha256sum or shasum"
+  [[ ${digest%% *} == "$inventory_sha256" ]] || fail "Wrong required-files.txt for this installer"
+}
 
-for name in userChrome.css userContent.css; do
-  [[ -f "$pending/textfox/$name" ]] || fail "Missing stylesheet: $name"
-  if ! path_exists "$chrome/$name"; then
-    write_entry_point "$name" > "$pending/$name"
+prepare_package() {
+  cp -R -- "$repo/chrome" "$pending/textfox"
+  validate_package "$pending/textfox"
+  printf '%s\n' "$marker" > "$pending/textfox/.textfox-managed"
+  cp -- "$pending/textfox/config.css" "$pending/textfox/.textfox-default-config.css"
+  if $managed && path_exists "$package/config.css" && ! config_is_unmodified; then
+    cp -P -- "$package/config.css" "$pending/textfox/config.css"
+    if ! path_exists "$package/content-config.css"; then
+      printf 'Kept config.css. Copy personal about-page variables into the scoped block in content-config.css.\n'
+    fi
   fi
-done
-
-if [[ -f "$package/.textfox-user.js" && ! -L "$package/.textfox-user.js" ]]; then
-  cp -- "$package/.textfox-user.js" "$pending/textfox/.textfox-user.js"
-fi
-if ! path_exists "$profile/user.js"; then
-  read -r -p 'Install the textfox user.js file? (y/N): ' answer || answer=n
-  if [[ "$answer" == [Yy]* ]]; then
-    cp -- "$repo/user.js" "$pending/user.js"
-    cp -- "$pending/user.js" "$pending/textfox/.textfox-user.js"
+  if $managed && path_exists "$package/content-config.css"; then
+    [[ -f "$package/content-config.css" && ! -L "$package/content-config.css" ]] || fail "Expected regular content-config.css"
+    cp -- "$package/content-config.css" "$pending/textfox/content-config.css"
   fi
-fi
+}
 
-if $managed; then save_active textfox; fi
-publish textfox
-for name in userChrome.css userContent.css user.js; do
-  if [[ -f "$pending/$name" ]]; then publish "$name"; fi
-done
-printf 'textfox installed in %s\n' "$profile"
+prepare_entry_points() {
+  local name
+  for name in userChrome.css userContent.css; do
+    if ! path_exists "$chrome/$name"; then
+      write_entry_point "$name" > "$pending/$name"
+    fi
+  done
+}
+
+prepare_preferences() {
+  local answer
+  if [[ -f "$package/.textfox-user.js" && ! -L "$package/.textfox-user.js" ]]; then
+    cp -- "$package/.textfox-user.js" "$pending/textfox/.textfox-user.js"
+  fi
+  if ! path_exists "$profile/user.js"; then
+    read -r -p 'Install the textfox user.js file? (y/N): ' answer || answer=n
+    if [[ "$answer" == [Yy]* ]]; then
+      [[ -f "$repo/user.js" && ! -L "$repo/user.js" && -s "$repo/user.js" ]] || fail "Missing or empty user.js"
+      cp -- "$repo/user.js" "$pending/user.js"
+      # Check the staged defaults, never interpret or rewrite a user's existing file.
+      awk -F '"' '
+        /^[[:space:]]*user_pref[[:space:]]*\([[:space:]]*"[^"]+"[[:space:]]*,/ {
+          enabled[$2] = ($3 ~ /^[[:space:]]*,[[:space:]]*true[[:space:]]*\)[[:space:]]*;[[:space:]]*$/)
+        }
+        END {
+          exit !(enabled["toolkit.legacyUserProfileCustomizations.stylesheets"] &&
+                 enabled["svg.context-properties.content.enabled"] &&
+                 enabled["layout.css.has-selector.enabled"])
+        }
+      ' "$pending/user.js" || fail "Invalid bundled preferences in user.js"
+      cp -- "$pending/user.js" "$pending/textfox/.textfox-user.js"
+    fi
+  fi
+}
+
+publish_install() {
+  local name
+  if $managed; then save_active textfox; fi
+  publish textfox
+  for name in userChrome.css userContent.css user.js; do
+    if [[ -f "$pending/$name" ]]; then publish "$name"; fi
+  done
+  printf 'textfox installed in %s\n' "$profile"
+}
+
+prepare_package
+prepare_entry_points
+prepare_preferences
+publish_install

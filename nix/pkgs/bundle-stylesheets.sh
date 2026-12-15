@@ -22,7 +22,15 @@ bundle() {
             if [[ $line =~ $import_pattern ]]; then
                 import_path=${BASH_REMATCH[1]}
                 case "$import_path" in
-                    config.css) cat "$config_css" ;;
+                    config.css|content-config.css)
+                        if [[ $name == userContent.css ]]; then
+                            printf '@-moz-document url-prefix("about:") {\n'
+                            cat "$config_css"
+                            printf '\n}\n'
+                        else
+                            cat "$config_css"
+                        fi
+                        ;;
                     icons.css) sed "s|url(\"\./icons/|url(\"file://$output_dir/icons/|g" "$source_dir/icons.css" ;;
                     *) cat "$source_dir/$import_path" ;;
                 esac
