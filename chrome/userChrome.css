@@ -33,3 +33,35 @@ body {
 ::placeholder {
   text-transform: var(--tf-text-transform);
 }
+
+/* Windows contrast themes can set prefers-contrast in browser chrome
+ * without enabling forced-colors. Keep the system foreground/background
+ * together, preserving the native remote-control stripe and icon. */
+@media (prefers-contrast: more), (prefers-contrast: custom), (forced-colors: active) {
+  :root #navigator-toolbox,
+  :root #navigator-toolbox :is(#nav-bar, #TabsToolbar, #PersonalToolbar),
+  :root #tabbrowser-tabs .tabbrowser-tab[visuallyselected] > .tab-stack > .tab-background,
+  :root #urlbar #urlbar-background {
+    background-color: Canvas !important;
+    color: CanvasText !important;
+  }
+
+  :root #navigator-toolbox #PanelUI-menu-button,
+  :root #tabbrowser-tabs .tabbrowser-tab[visuallyselected] .tab-label,
+  :root #urlbar #urlbar-input,
+  :root #urlbar #urlbar-input::placeholder {
+    color: CanvasText !important;
+    opacity: 1 !important;
+  }
+
+  :root #tabbrowser-tabs .tabbrowser-tab[visuallyselected] > .tab-stack > .tab-background {
+    border-color: CanvasText !important;
+    outline-color: CanvasText !important;
+  }
+
+  #PanelUI-menu-button:focus-visible,
+  #urlbar[focused] #urlbar-background {
+    outline: 2px dashed CanvasText !important;
+    outline-offset: -2px !important;
+  }
+}

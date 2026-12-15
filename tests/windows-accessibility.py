@@ -12,7 +12,7 @@ import subprocess
 import time
 
 from gecko_session import gecko_profile
-from waterfox import ROOT, moves, wait_for
+from waterfox import ROOT, appearance, moves, wait_for
 
 
 class Contrast(c.Structure):
@@ -104,6 +104,13 @@ ctx.drawWindow(window, 0, 0, innerWidth, Math.min(innerHeight, 320), "transparen
 return canvas.toDataURL().split(",")[1];
 """)
                     (output / f"{label}-{step}.png").write_bytes(b64decode(png))
+                if step == "tab":
+                    samples = execute(appearance.PAINTED, True)
+                    row["ratios"] = {}
+                    for name, (fg, bg) in samples.items():
+                        low, high = sorted((appearance.luminance(fg), appearance.luminance(bg)))
+                        row["ratios"][name] = round((high + .05) / (low + .05), 3)
+                    print(label, samples, row["ratios"])
                 offset = len(lines)
 
             for drag in (False, True):
@@ -143,6 +150,8 @@ return result;
                             for key, terms in expected.items():
                                 words = " ".join(" ".join(row["speech"][key]).lower().split())
                                 assert all(term in words for term in terms), (key, words)
+                            for key, ratio in row["ratios"].items():
+                                assert ratio >= (3 if key in ("navigation", "focus") else 4.5), (key, ratio)
                         # Browser chrome uses the OS palette independently of the
                         # content document forced-colors media feature.
                         assert row["contrast"]["preferred"] or row["contrast"]["forced"], row["contrast"]
