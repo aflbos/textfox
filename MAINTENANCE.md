@@ -208,11 +208,15 @@ The Bash and local Sine installers check the staged distribution before
 restoring personal overrides. A missing or zero-byte file listed in
 `chrome/required-files.txt` stops installation before the active package
 is moved. If that happens, obtain a complete checkout or extract the
-verified ZIP again. The inventory checks presence and size. Use the release
-checksum to verify the bytes.
+verified ZIP again. Each installer carries a generated SHA-256 digest of the
+full inventory (one LF per line). This detects a missing entry even if the
+count was adjusted. The digest covers names, not file contents. Verify the ZIP
+checksum before extraction. Do not regenerate an inventory to repair a download.
 
 After staging asset additions, moves or removals, run
-`python3 tools/release.py --inventory` and stage `chrome/required-files.txt`.
+`python3 tools/release.py --inventory` and stage `chrome/required-files.txt`
+and the generated digest changes in `tools/profile-installer.sh` and
+`tools/install-sine.ps1`. Review the staged diff before committing.
 The generator reads the Git index. The first line counts the remaining
 paths relative to `chrome/`, in strict ASCII order, excluding the list itself.
 Both installers reject duplicate and unordered paths. Keep script names
@@ -222,6 +226,12 @@ builder applies the same checks to committed ZIP bytes. Both check local CSS
 imports and URLs relative to each stylesheet, including files outside the
 default import chain. Use the existing double-quoted URL syntax in entry
 points and icons so the Nix bundler can inline and rewrite them.
+
+Bash uses `sha256sum` or `shasum -a 256`. If a new profile requests
+`user.js`, the installer checks the staged file with `awk` before swapping
+the theme. Keep each required preference on a separate line in the shipped
+double-quoted format. A missing, empty or incomplete file stops the install.
+Declining the file or having one already skips this check.
 
 | Channel | Update contract |
 | --- | --- |

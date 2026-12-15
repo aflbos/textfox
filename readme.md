@@ -211,6 +211,10 @@ Context menus and submenus use square corners at every theme rounding setting.
 The script installs the theme in the profile's `chrome/textfox/` directory.
 It creates `chrome/userChrome.css` and `chrome/userContent.css` as imports
 of that package. It offers to add `user.js` if the profile has none.
+Installation needs `sha256sum` or `shasum` to verify the package file list.
+If you accept the preference file, the script also checks its three required
+settings with `awk`. Existing preferences are left alone. If validation fails,
+retry from a complete checkout or a freshly extracted verified ZIP.
 
 If a first installation finds a stylesheet at either entry point, it stops.
 This also covers older textfox installations that placed the full CSS in

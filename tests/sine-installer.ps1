@@ -406,6 +406,19 @@ $cases = [ordered]@{
       Assert-Throws { & $copy -ProfilePath $profile.Path } 'required-files.txt order'
     }
     [IO.File]::WriteAllBytes($inventory, $originalInventory)
+    $paths = [IO.File]::ReadAllLines($inventory) | Select-Object -Skip 1
+    foreach ($name in "tabs.css", "userContent.css") {
+      $file = Join-Path $checkout "chrome/$name"
+      [IO.File]::Move($file, "$file.omitted")
+      $remaining = @($paths | Where-Object { $_ -cne $name })
+      [IO.File]::WriteAllLines($inventory, [string[]](@($remaining.Count) + $remaining))
+      Assert-Throws { & $copy -ProfilePath $profile.Path } 'Wrong required-files.txt'
+      Assert-True ([IO.File]::ReadAllText($profile.Manifest) -ceq $before) "Changed registry for $name"
+      Assert-True ([IO.File]::ReadAllText($entrypoint) -ceq "versão anterior") "Changed package for $name"
+      Assert-True ([IO.File]::Exists((Join-Path $profile.Mod "chrome/$name"))) "Lost $name"
+      [IO.File]::Move("$file.omitted", $file)
+    }
+    [IO.File]::WriteAllBytes($inventory, $originalInventory)
     foreach ($name in "tab-drop-position.uc.js", "tab-move-menu.uc.js", "pinned-favicons.uc.js", "preset.css", "tabs.css", "content/about.css", "icons/tab.svg") {
       $file = Join-Path $checkout "chrome/$name"
       [IO.File]::Move($file, "$file.saved")

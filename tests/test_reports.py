@@ -35,6 +35,18 @@ class InventoryTests(unittest.TestCase):
                 self.assertFalse(path.is_symlink(), name)
                 files[name[7:]] = path.read_bytes()
         release.validate_chrome(files, json.loads((ROOT / "theme.json").read_bytes()))
+        release.check_installers(files[release.INVENTORY], lambda name: (ROOT / name).read_bytes())
+
+    def test_installers_pin_names_even_when_count_is_unchanged(self):
+        listing = b"1\ntabs.css\n"
+        scripts = release.pinned_installers(listing, lambda name: (ROOT / name).read_bytes())
+        release.check_installers(listing.replace(b"\n", b"\r\n"), scripts.__getitem__)
+        changed = b"1\nother.css\n"
+        for name in scripts:
+            mixed = release.pinned_installers(changed, scripts.__getitem__)
+            mixed[name] = scripts[name]
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Stale digest"):
+                release.check_installers(changed, mixed.__getitem__)
 
     def test_dependencies(self):
         files = dict.fromkeys(["content/test.css", "icons/test.svg", "script.uc.js"], b"test")

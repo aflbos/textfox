@@ -266,6 +266,20 @@ for first in animations.css browser.css; do
   check diff -r "$root/snapshot" "$profile/chrome/textfox"
 done
 cp "$root/inventory" "$inventory"
+for name in tabs.css userContent.css; do
+  mv "$release/chrome/$name" "$root/saved"
+  awk -v omit="$name" 'NR == 1 {print $1 - 1; next} {sub(/\r$/, "")} $0 != omit' "$root/inventory" > "$inventory"
+  if bash "$release/tf-install.sh" "$profile" </dev/null >"$root/log" 2>&1; then
+    printf 'Accepted inventory without %s\n' "$name" >&2
+    exit 1
+  fi
+  check grep -Fq 'Wrong required-files.txt' "$root/log"
+  check diff -r "$root/snapshot" "$profile/chrome/textfox"
+  check grep -Fqx '@import url("textfox/userChrome.css");' "$profile/chrome/userChrome.css"
+  check grep -Fqx '@import url("textfox/userContent.css");' "$profile/chrome/userContent.css"
+  mv "$root/saved" "$release/chrome/$name"
+done
+cp "$root/inventory" "$inventory"
 for name in tabs.css content/about.css icons/tab.svg; do
   file="$release/chrome/$name"
   mv "$file" "$root/saved"
@@ -293,4 +307,30 @@ check cmp -s "$config" "$root/legacy-personal.css"
 check cmp -s "$profile/chrome/textfox/.textfox-default-config.css" "$release/chrome/config.css"
 check bash "$release/tf-install.sh" "$profile" </dev/null
 check cmp -s "$config" "$root/legacy-personal.css"
+printf 'PASS %s\n' "$scenario"
+
+scenario="Invalid optional preferences block publication only when requested"
+fresh="$root/fresh"
+mkdir "$fresh"
+for invalid in empty missing incomplete disabled; do
+  case "$invalid" in
+    empty) : > "$release/user.js" ;;
+    missing) mv "$release/user.js" "$root/empty.js" ;;
+    incomplete) grep -v 'svg.context-properties' "$repo/user.js" > "$release/user.js" ;;
+    disabled) sed 's/true/false/g' "$repo/user.js" > "$release/user.js" ;;
+  esac
+  if bash "$release/tf-install.sh" "$fresh" <<< y >"$root/log" 2>&1; then
+    printf 'Accepted %s user.js\n' "$invalid" >&2
+    exit 1
+  fi
+  check grep -Fq user.js "$root/log"
+  for file in user.js chrome/textfox chrome/userChrome.css chrome/userContent.css; do
+    check test ! -e "$fresh/$file"
+  done
+done
+check bash "$release/tf-install.sh" "$fresh" <<< n
+check test ! -e "$fresh/user.js"
+printf 'personal\n' > "$fresh/user.js"
+check bash "$release/tf-install.sh" "$fresh" <<< y
+check grep -Fxq personal "$fresh/user.js"
 printf 'PASS %s\n' "$scenario"

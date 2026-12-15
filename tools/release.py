@@ -14,6 +14,28 @@ from zipfile import ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 INVENTORY = "required-files.txt"
+INSTALLERS = {
+    "tools/profile-installer.sh": b"local inventory_sha256=",
+    "tools/install-sine.ps1": b'$inventorySha256 = "',
+}
+
+
+def pinned_installers(listing, read):
+    # Normalize Git checkout line endings, preserving the installer bytes otherwise.
+    digest = sha256(listing.replace(b"\r\n", b"\n")).hexdigest().encode()
+    updated = {}
+    for path, prefix in INSTALLERS.items():
+        pattern = re.escape(prefix) + b"[0-9a-f]{64}"
+        updated[path], count = re.subn(pattern, prefix + digest, read(path))
+        if count != 1:
+            raise ValueError(f"Expected one inventory digest in {path}")
+    return updated
+
+
+def check_installers(listing, read):
+    for path, expected in pinned_installers(listing, read).items():
+        if read(path) != expected:
+            raise ValueError(f"Stale digest in {path}. Run tools/release.py --inventory")
 
 
 def inventory(files):
@@ -121,13 +143,22 @@ def main():
     parser.add_argument("directory", type=Path, nargs="?")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--verify", action="store_true")
-    mode.add_argument("--inventory", action="store_true", help="Regenerate the tracked chrome file list")
+    mode.add_argument("--inventory", action="store_true", help="Regenerate the chrome file list and installer digests")
     args = parser.parse_args()
     if args.inventory:
         if args.directory:
             parser.error("--inventory takes no directory")
         names = git("ls-files", "-z", "--", "chrome/").decode().split("\0")
-        (ROOT / "chrome" / INVENTORY).write_bytes(inventory(n[7:] for n in names if n).encode())
+        paths = [n[7:] for n in names if n and n[7:] != INVENTORY]
+        listing = inventory(paths).encode()
+        files = {name: (ROOT / "chrome" / name).read_bytes() for name in paths}
+        files[INVENTORY] = listing
+        validate_chrome(files, json.loads((ROOT / "theme.json").read_bytes()))
+        updates = pinned_installers(listing, lambda path: (ROOT / path).read_bytes())
+        (ROOT / "chrome" / INVENTORY).write_bytes(listing)
+        for path, data in updates.items():
+            if (ROOT / path).read_bytes() != data:
+                (ROOT / path).write_bytes(data)
         return
     if not args.directory:
         parser.error("a release directory is required")
@@ -140,6 +171,7 @@ def main():
         version = theme["version"]
         prefix = "textfox/chrome/"
         validate_chrome({n[len(prefix):]: package.read(n) for n in package.namelist() if n.startswith(prefix)}, theme)
+        check_installers(package.read(prefix + INVENTORY), lambda path: package.read("textfox/" + path))
         for file in ["preferences.json", "user.js",
                      "tf-install.sh", "tf-uninstall.sh", "tools/profile-installer.sh", "tools/install-sine.ps1",
                      "LICENSE", "misc/waterfox-tree-tabs.png", "misc/vertical-tabs.png", "misc/horizontal-tabs.png"]:
