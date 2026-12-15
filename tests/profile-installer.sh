@@ -254,6 +254,18 @@ printf 'PASS %s\n' "$scenario"
 
 scenario="Incomplete updates leave the active package and both entry points unchanged"
 cp -R "$profile/chrome/textfox" "$root/snapshot"
+inventory="$release/chrome/required-files.txt"
+cp "$inventory" "$root/inventory"
+for first in animations.css browser.css; do
+  printf '2\n%s\nanimations.css\n' "$first" > "$inventory"
+  if bash "$release/tf-install.sh" "$profile" </dev/null >"$root/log" 2>&1; then
+    printf 'Accepted invalid inventory\n' >&2
+    exit 1
+  fi
+  check grep -Fq 'required-files.txt order' "$root/log"
+  check diff -r "$root/snapshot" "$profile/chrome/textfox"
+done
+cp "$root/inventory" "$inventory"
 for name in tabs.css content/about.css icons/tab.svg; do
   file="$release/chrome/$name"
   mv "$file" "$root/saved"

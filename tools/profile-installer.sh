@@ -265,7 +265,7 @@ fi
 
 # Check the distributed files before restoring any personal overrides.
 validate_package() {
-  local dir=$1 list="$1/required-files.txt" count name file seen=0
+  local dir=$1 list="$1/required-files.txt" count name file seen=0 previous='' LC_ALL=C
   [[ -f "$list" && ! -L "$list" && -s "$list" ]] || fail "Missing required-files.txt"
   {
     read -r count || fail "Invalid required-files.txt"
@@ -274,6 +274,8 @@ validate_package() {
     while IFS= read -r name || [[ -n "$name" ]]; do
       name=${name%$'\r'}
       [[ $name =~ ^((content|icons)/)?[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$ ]] || fail "Invalid package path: $name"
+      [[ $name > $previous && $name != required-files.txt ]] || fail "Invalid required-files.txt order: $name"
+      previous=$name
       file="$dir/$name"
       [[ -f "$file" && ! -L "$file" && -s "$file" ]] || fail "Missing or empty package file: $name"
       ((seen += 1))

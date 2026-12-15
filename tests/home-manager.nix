@@ -85,8 +85,9 @@ pkgs.runCommand "textfox-home-manager-profiles" { } ''
     done
     grep -F -- '--tf-menu-background: Canvas;' "$profile/chrome/config.css"
     grep -F -- '--tf-menu-text: CanvasText;' "$profile/chrome/config.css"
-    test -s "$profile/chrome/content/newtab.css"
-    test -s "$profile/chrome/icons/tab.svg"
+    tail -n +2 "${../chrome}/required-files.txt" | while IFS= read -r asset; do
+      test -s "$profile/chrome/$asset"
+    done
   done
   for entry in userChrome userContent; do
     tail -n1 "abc.work/chrome/$entry.css" | grep -Fx "@import url(\"profile-$entry.css\");"

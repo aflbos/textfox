@@ -47,6 +47,11 @@ extra=$(line_number '/* extra content */' "$content")
 (( about < newtab && newtab < scope && scope < config && config < extra ))
 sed -n "$((config + 1)),${extra}p" "$content" | grep -Fxq '}'
 
-test -f "$fixture/out/icons/book.svg"
+while IFS= read -r asset; do
+    asset=${asset%$'\r'}
+    if [[ $asset == icons/* ]]; then
+        cmp "chrome/$asset" "$fixture/out/$asset"
+    fi
+done < chrome/required-files.txt
 grep -Fq "url(\"file://$fixture/out/icons/book.svg\")" "$chrome"
 printf 'Nix CSS bundle checks passed.\n'

@@ -399,6 +399,13 @@ $cases = [ordered]@{
     $copy = New-InstallerCopy "incomplete-source"
     $checkout = Split-Path -Parent (Split-Path -Parent $copy)
     $preferences = Join-Path $checkout "preferences.json"
+    $inventory = Join-Path $checkout "chrome/required-files.txt"
+    $originalInventory = [IO.File]::ReadAllBytes($inventory)
+    foreach ($first in "animations.css", "browser.css") {
+      [IO.File]::WriteAllText($inventory, "2`n$first`nanimations.css`n")
+      Assert-Throws { & $copy -ProfilePath $profile.Path } 'required-files.txt order'
+    }
+    [IO.File]::WriteAllBytes($inventory, $originalInventory)
     foreach ($name in "tab-drop-position.uc.js", "tab-move-menu.uc.js", "pinned-favicons.uc.js", "preset.css", "tabs.css", "content/about.css", "icons/tab.svg") {
       $file = Join-Path $checkout "chrome/$name"
       [IO.File]::Move($file, "$file.saved")

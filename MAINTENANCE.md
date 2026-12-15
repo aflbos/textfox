@@ -141,8 +141,12 @@ At 100% and 200%, check the selected label and address field against sampled
 painted backgrounds (4.5 to 1), plus the menu button and keyboard focus ring
 (3 to 1). The Waterfox vertical suite also samples the visible status bar.
 Run `python3 tests/gecko-accessibility.py /path/to/waterfox` to check
-accessible names, roles, selected state and focus with scripts loaded in
-both orientations. These isolated Gecko checks exercise browser emulation.
+both tab orientations at 100% and 200% in emulated forced colors. Each case
+verifies the effective scale and orientation, accessible names and roles,
+selection, keyboard outline, address and menu focus, and drag marker geometry.
+Vertical tabs also check the disclosure label, expanded state and child
+visibility through a collapse and expansion. Drag runs in a fresh profile.
+The keyboard checks use Gecko focus commands and synthetic arrow keys.
 They do not start a screen reader or change desktop settings.
 Before a release, also navigate by keyboard through the address bar, sidebar,
 tab menus and tree controls in both orientations. Check visible focus, text
@@ -162,10 +166,24 @@ is moved. If that happens, obtain a complete checkout or extract the
 verified ZIP again. The inventory checks presence and size. Use the release
 checksum to verify the bytes.
 
-When adding, moving or removing assets, keep one path per file relative to
-`chrome/`, sorted by name, excluding the inventory itself. The first line
-is the number of paths. The Node contract checks imports, icons and scripts.
-The release builder compares the entire list with the committed archive.
+After staging asset additions, moves or removals, run
+`python3 tools/release.py --inventory` and stage `chrome/required-files.txt`.
+The generator reads the Git index. The first line counts the remaining
+paths relative to `chrome/`, in strict ASCII order, excluding the list itself.
+Both installers reject duplicate and unordered paths. Keep script names
+in sync with `theme.json`, which also supplies the browser test load order.
+`python3 -B tests/check.py` checks the tracked working files and the release
+builder applies the same checks to committed ZIP bytes. Both check local CSS
+imports and URLs relative to each stylesheet, including files outside the
+default import chain. Use the existing double-quoted URL syntax in entry
+points and icons so the Nix bundler can inline and rewrite them.
+
+| Channel | Update contract |
+| --- | --- |
+| Bash | Validate the staged theme before swapping it. Preserve personal configuration and managed entry points. |
+| Local Sine | Check the same files and script registrations. Preserve personal configuration and the existing enabled state. |
+| Home Manager | Generate both configuration files and compose profile entry points. Build checks require every listed path in each profile. |
+| Nix wrapper | Inline styles and copy icons. Bundle tests compare every listed icon. AutoConfig preserves edited destinations. |
 
 ## Release procedure
 

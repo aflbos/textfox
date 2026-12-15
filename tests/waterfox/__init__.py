@@ -1,5 +1,6 @@
 """Shared helpers for disposable Waterfox sessions."""
 
+import json
 from pathlib import Path
 import time
 
@@ -7,7 +8,8 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 
 
-SCRIPTS = ("tab-move-menu", "tab-drop-position", "pinned-favicons")
+_manifest = json.loads((ROOT / "theme.json").read_text(encoding="utf-8"))
+SCRIPTS = tuple(name.removesuffix(".uc.js") for name in _manifest["scripts"]["chrome"])
 
 
 def chrome_script(name):

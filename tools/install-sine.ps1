@@ -66,7 +66,12 @@ function Assert-ChromePackage([string]$Directory) {
   if ($lines.Count -lt 2 -or $lines[0] -cne [string]($lines.Count - 1)) {
     throw "Inventário incompleto: required-files.txt"
   }
+  $previous = ""
   foreach ($name in $lines[1..($lines.Count - 1)]) {
+    if ([string]::CompareOrdinal($previous, $name) -ge 0 -or $name -eq "required-files.txt") {
+      throw "Invalid required-files.txt order: $name"
+    }
+    $previous = $name
     if ($name -cnotmatch '\A((content|icons)/)?[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\z') {
       throw "Caminho inválido no inventário: $name"
     }
@@ -75,6 +80,7 @@ function Assert-ChromePackage([string]$Directory) {
       throw "Arquivo obrigatório ausente ou vazio: $name"
     }
   }
+  return $lines[1..($lines.Count - 1)]
 }
 
 function Convert-RegistryValue($Value) {
@@ -307,7 +313,7 @@ try {
   if (-not $Uninstall) {
     [IO.Directory]::CreateDirectory($staged) | Out-Null
     Copy-Item -LiteralPath (Join-Path $repo "chrome") -Destination (Join-Path $staged "chrome") -Recurse
-    Assert-ChromePackage (Join-Path $staged "chrome")
+    $inventory = @(Assert-ChromePackage (Join-Path $staged "chrome"))
     $stagedConfig = Join-Path $staged "chrome/config.css"
     $configBaseline = ".textfox-default-config.css"
     Copy-Item -LiteralPath $stagedConfig -Destination (Join-Path $staged $configBaseline)
@@ -344,7 +350,11 @@ try {
       [IO.File]::WriteAllText((Join-Path $staged ".textfox-update"), $record, $utf8)
     }
     $scripts = @($theme.scripts.chrome.PSObject.Properties)
-    foreach ($required in "tab-drop-position.uc.js", "tab-move-menu.uc.js", "pinned-favicons.uc.js") {
+    $requiredScripts = @($inventory | Where-Object { $_ -clike "*.uc.js" })
+    if (!$requiredScripts.Count -or $requiredScripts.Count -ne $scripts.Count) {
+      throw "Scripts do theme.json incompatíveis com required-files.txt"
+    }
+    foreach ($required in $requiredScripts) {
       if ($required -cnotin $scripts.Name) { throw "Script ausente no theme.json: $required" }
     }
     $files = @($theme.preferences)

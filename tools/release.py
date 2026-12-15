@@ -5,12 +5,54 @@ from hashlib import sha256
 from io import BytesIO
 import json
 from pathlib import Path
+import posixpath
+import re
 import subprocess
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile, ZipInfo
 
 
 ROOT = Path(__file__).resolve().parents[1]
+INVENTORY = "required-files.txt"
+
+
+def inventory(files):
+    paths = sorted(name for name in files if name != INVENTORY)
+    for name in paths:
+        if not re.fullmatch(r"(?:(?:content|icons)/)?[a-zA-Z0-9_-][a-zA-Z0-9_.-]*", name):
+            raise ValueError(f"Unsupported chrome path: {name}")
+    return "\n".join([str(len(paths)), *paths]) + "\n"
+
+
+# Local dependencies in the project's CSS dialect, including quoted imports.
+REFERENCES = re.compile(
+    r"""@import\s+["']([^"']+)["']|\burl\(\s*(?:"([^"]+)"|'([^']+)'|([^\s)'"]+))\s*\)""", re.I)
+
+
+def validate_chrome(files, theme):
+    if files[INVENTORY].decode().splitlines() != inventory(files).splitlines():
+        raise ValueError("Regenerate chrome/required-files.txt with tools/release.py --inventory")
+    scripts = {name for name in files if name.endswith(".uc.js")}
+    if not scripts or scripts != set(theme["scripts"]["chrome"]):
+        raise ValueError("theme.json scripts differ from chrome inventory")
+    for key in ("chrome", "content"):
+        entry = theme["style"][key]
+        if not entry.startswith("chrome/") or entry[7:] not in files:
+            raise ValueError(f"Missing entry point: {entry}")
+    for name, data in files.items():
+        if not data:
+            raise ValueError(f"Empty chrome file: {name}")
+        if not name.endswith(".css"):
+            continue
+        source = re.sub(r"/\*.*?\*/", "", data.decode(), flags=re.S)
+        for match in REFERENCES.finditer(source):
+            ref = next(value for value in match.groups() if value)
+            if re.match(r"^(?:[a-z][\w+.-]*:|#|//)", ref, re.I):
+                continue
+            path = re.split(r"[?#]", ref)[0]
+            target = posixpath.normpath(posixpath.join(posixpath.dirname(name), path))
+            if target not in files or target == INVENTORY:
+                raise ValueError(f"{name}: missing local dependency {ref}")
 
 
 def git(*args, data=None):
@@ -76,23 +118,29 @@ def publish(directory, artifacts):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("directory", type=Path)
-    parser.add_argument("--verify", action="store_true")
+    parser.add_argument("directory", type=Path, nargs="?")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--verify", action="store_true")
+    mode.add_argument("--inventory", action="store_true", help="Regenerate the tracked chrome file list")
     args = parser.parse_args()
+    if args.inventory:
+        if args.directory:
+            parser.error("--inventory takes no directory")
+        names = git("ls-files", "-z", "--", "chrome/").decode().split("\0")
+        (ROOT / "chrome" / INVENTORY).write_bytes(inventory(n[7:] for n in names if n).encode())
+        return
+    if not args.directory:
+        parser.error("a release directory is required")
     if not args.verify:
         require_new_directory(args.directory)
     commit = git("rev-parse", "HEAD").decode().strip()
     payload = archive(commit)
     with ZipFile(BytesIO(payload)) as package:
-        version = json.loads(package.read("textfox/theme.json"))["version"]
+        theme = json.loads(package.read("textfox/theme.json"))
+        version = theme["version"]
         prefix = "textfox/chrome/"
-        inventory = prefix + "required-files.txt"
-        count, *files = package.read(inventory).decode().splitlines()
-        actual = sorted(name[len(prefix):] for name in package.namelist()
-                        if name.startswith(prefix) and name != inventory)
-        if count != str(len(files)) or files != actual:
-            raise ValueError("chrome/required-files.txt does not match the committed package")
-        for file in [*("chrome/" + path for path in files), "preferences.json", "user.js",
+        validate_chrome({n[len(prefix):]: package.read(n) for n in package.namelist() if n.startswith(prefix)}, theme)
+        for file in ["preferences.json", "user.js",
                      "tf-install.sh", "tf-uninstall.sh", "tools/profile-installer.sh", "tools/install-sine.ps1",
                      "LICENSE", "misc/waterfox-tree-tabs.png", "misc/vertical-tabs.png", "misc/horizontal-tabs.png"]:
             if not package.getinfo("textfox/" + file).file_size:

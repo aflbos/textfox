@@ -4,6 +4,7 @@ from contextlib import redirect_stdout
 from importlib.util import module_from_spec, spec_from_file_location
 import io
 import json
+import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -22,6 +23,34 @@ def module(path):
 
 summary = module("tests/benchmark-summary.py")
 release = module("tools/release.py")
+
+
+class InventoryTests(unittest.TestCase):
+    def test_checkout(self):
+        names = subprocess.check_output(["git", "ls-files", "-z", "--", "chrome/"], cwd=ROOT)
+        files = {}
+        for name in names.decode().split("\0"):
+            if name:
+                path = ROOT / name
+                self.assertFalse(path.is_symlink(), name)
+                files[name[7:]] = path.read_bytes()
+        release.validate_chrome(files, json.loads((ROOT / "theme.json").read_bytes()))
+
+    def test_dependencies(self):
+        files = dict.fromkeys(["content/test.css", "icons/test.svg", "script.uc.js"], b"test")
+        files[release.INVENTORY] = release.inventory(files).encode()
+        theme = {"scripts": {"chrome": {"script.uc.js": {}}},
+                 "style": dict.fromkeys(["chrome", "content"], "chrome/content/test.css")}
+        files["content/test.css"] = b"/* url(skip) */ url('../icons/test.svg#id') url(#mask) url(data:x)"
+        release.validate_chrome(files, theme)
+        for source in [b"@import 'new.css';", b'@import url("new.css");',
+                       b"url( ../icons/new.svg )", b"URL('../icons/new.svg?v=2')"]:
+            with self.subTest(source=source), self.assertRaisesRegex(ValueError, "missing local dependency"):
+                release.validate_chrome({**files, "content/test.css": source}, theme)
+        with self.assertRaisesRegex(ValueError, "required-files"):
+            release.validate_chrome({**files, "new.css": b"test"}, theme)
+        with self.assertRaisesRegex(ValueError, "theme.json"):
+            release.validate_chrome(files, {"scripts": {"chrome": {}}})
 
 
 def reports():
