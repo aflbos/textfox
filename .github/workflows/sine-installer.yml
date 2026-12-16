@@ -4,6 +4,12 @@ on:
   push:
     branches: [main, 'codex/phase-6-validation']
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      attach_evidence:
+        description: Attach the new evidence to this existing versioned release
+        type: boolean
+        default: false
   pull_request:
     branches: [main]
 
@@ -12,7 +18,7 @@ permissions:
 
 jobs:
   native-accessibility:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/codex/phase-6-validation'
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -31,17 +37,71 @@ jobs:
           if ($LASTEXITCODE) { throw 'Extraction failed' }
           $reader = Start-Process -WindowStyle Hidden -Wait -PassThru .\reader.exe -ArgumentList "--create-portable-silent --portable-path $env:RUNNER_TEMP\reader --minimal"
           if ($reader.ExitCode) { throw "NVDA extraction failed $($reader.ExitCode)" }
-      - name: Test native high contrast and record NVDA speech
+      - name: Verify release bytes and test the extracted theme
         env:
           TEXTFOX_RUNNER: ${{ runner.environment }}
-        run: python -B -u tests/windows-accessibility.py
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+        run: |
+          $release = "$env:RUNNER_TEMP/release"
+          python -B tools/release.py $release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B tools/release.py $release --verify
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $meta = Get-Content -Raw "$release/release.json" | ConvertFrom-Json
+          if ($meta.commit -cne $env:GITHUB_SHA) { throw "Unexpected checkout" }
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -cne "v$($meta.version)") {
+            throw "Unexpected release tag"
+          }
+          $stage = "$env:RUNNER_TEMP/staged"
+          Expand-Archive -LiteralPath "$release/textfox.zip" -DestinationPath $stage
+          Copy-Item -LiteralPath tests -Destination "$stage/textfox/tests" -Recurse
+          python -B -u "$stage/textfox/tests/windows-accessibility.py"
+      - name: Seal and verify the four cases against the ZIP
+        run: |
+          $archive = "$env:RUNNER_TEMP/textfox-accessibility-$env:GITHUB_SHA.zip"
+          $params = @("$env:RUNNER_TEMP/release", $archive, "--revision", $env:GITHUB_SHA,
+                      "--run", $env:GITHUB_RUN_ID, "--attempt", $env:GITHUB_RUN_ATTEMPT)
+          python -B tests/accessibility_evidence.py @params --source "$env:RUNNER_TEMP/native-results"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Expand-Archive -LiteralPath $archive -DestinationPath "$env:RUNNER_TEMP/review"
+          Get-Content "$env:RUNNER_TEMP/review/report.md" | Add-Content $env:GITHUB_STEP_SUMMARY
+          "Evidence SHA-256 $((Get-FileHash $archive).Hash)" | Add-Content $env:GITHUB_STEP_SUMMARY
+      - name: Archive release evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: native-accessibility-${{ github.run_id }}-${{ github.run_attempt }}
+          name: native-accessibility-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/textfox-accessibility-${{ github.sha }}.zip
+          if-no-files-found: error
+          retention-days: 90
+      - name: Keep incomplete diagnostics separate
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/native-results/
           if-no-files-found: warn
-          retention-days: 30
+          retention-days: 14
+  attach-evidence:
+    if: github.event_name == 'workflow_dispatch' && inputs.attach_evidence && startsWith(github.ref, 'refs/tags/v')
+    needs: [native-accessibility, sine-installer]
+    permissions:
+      actions: read
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - name: Attach evidence only to a matching existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          archive="textfox-accessibility-$GITHUB_SHA.zip"
+          gh run download "$GITHUB_RUN_ID" -n "native-accessibility-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          gh release download "$GITHUB_REF_NAME" -p textfox.zip -p release.json
+          unzip -p "$archive" manifest.json > evidence.json
+          jq -e --arg commit "$GITHUB_SHA" --arg sha "$(sha256sum textfox.zip | cut -d' ' -f1)" \
+            --slurpfile release release.json \
+            '.release == $release[0] and .release.commit == $commit and .release.sha256 == $sha' evidence.json
+          gh release upload "$GITHUB_REF_NAME" "$archive"
   sine-installer:
     runs-on: windows-latest
     steps:

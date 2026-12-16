@@ -200,7 +200,7 @@ def spread(values):
     return f"{center:.2f} | {mad:.2f} | {min(values):.2f} to {max(values):.2f}"
 
 
-def series(runs):
+def validate_series(runs):
     require(len(runs) >= 3, "at least three runs")
     first, _, reference = runs[0]
     seen = set()
@@ -219,6 +219,10 @@ def series(runs):
                 require(data[key] == expected[key], f"series.{key}")
             require(data["cycles"] >= 20, "series.cycles")
 
+
+def series(runs):
+    validate_series(runs)
+    first, _, reference = runs[0]
     print(f"## {len(runs)} runs of Waterfox {first['version']} ({first['build']}) "
           f"on {first['system']} {first['arch']} at `{first['revision']}`")
     print("\nMilliseconds across run medians. MAD is median absolute deviation. "
@@ -254,11 +258,74 @@ def series(runs):
                 print(f"|{ref['windows']}|{ref['cycles']}|{key} {label}|{spread(values)}|")
 
 
-def main(directory, *others, expected=None):
+def paired(base, candidate, revisions):
+    """Validate all measurements before emitting either side of a comparison."""
+    require(len(base) == len(candidate) and len(base) % 2 == 0, "balanced pairs")
+    require(all(revisions) and revisions[0] != revisions[1], "two distinct revisions")
+    first = base[0][0] if base else {}
+    for runs, revision in zip((base, candidate), revisions):
+        validate_series(runs)
+        for perf, _, memory in runs:
+            require(perf["revision"] == revision, "paired revision")
+            for key in IDENTITY + PROVENANCE:
+                if key != "revision":
+                    require(perf.get(key) == first.get(key), f"paired.{key}")
+            require(perf["schema"] != LEGACY, "paired.schema")
+            require([m["cycles"] for m in memory] == [50, 2000], "paired cycles")
+
+    pairs = list(zip(base, candidate))
+    last = None
+    for i, pair in enumerate(pairs):
+        for perf, _, memory in (pair[::-1] if i % 2 else pair):
+            for report in (perf, *memory):
+                stamp = datetime.fromisoformat(report["utc"])
+                require(last is None or stamp > last, "paired order (AB, BA)")
+                last = stamp
+
+    print("## Paired comparison (B minus A)")
+    print(f"\nA = `{revisions[0]}`, B = `{revisions[1]}`. Extended memory, 2,000 cycles.")
+    print("\n|Pair|Order|Side|Samples|Max live nodes|Max live callbacks|Child count|")
+    print("|---:|---|---|---:|---:|---:|---|")
+    for i, pair in enumerate(pairs):
+        for side, (_, _, memory) in zip("AB", pair):
+            samples = memory[1]["samples"]
+            nodes, callbacks = (max(s["live"][k] for s in samples) for k in ("nodes", "callbacks"))
+            counts = [s["childProcesses"] for s in samples]
+            print(f"|{i+1}|{'BA' if i % 2 else 'AB'}|{side}|{len(samples)}|{nodes}|{callbacks}|"
+                  f"{min(counts)} to {max(counts)}|")
+    print("\nSlopes in MiB per 100 cycles. Late starts at cycle 1,000. Differences are paired.")
+    print("\n|Metric|A by pair|B by pair|Differences|Median|MAD|Range|")
+    print("|---|---|---|---|---:|---:|---|")
+
+    def row(label, measure):
+        a, b = ([measure(run) for run in runs] for runs in (base, candidate))
+        differences = [y - x for x, y in zip(a, b)]
+        cells = [", ".join(f"{v:.3f}" for v in values) for values in (a, b, differences)]
+        print(f"|{label}|" + "|".join(cells) + f"|{spread(differences)}|")
+
+    for key in ("resident", "heap", "children"):
+        row(key + " change (MiB)", lambda r: r[2][1]["deltaMiB"][key])
+        row(key + " slope", lambda r: r[2][1]["slopeMiBPer100Cycles"][key])
+        row(key + " late slope", lambda r: late_slope(r[2][1], key))
+    for depth in DEPTHS:
+        for mode in MODES:
+            row(f"{depth}/500 {mode} (ms)", lambda r: r[1][depth, 500, mode]["total"]["medianMs"])
+    row("drag (ms)", lambda r: r[0]["drag"]["dragMedianMs"])
+    print()
+    series(base)
+    print()
+    series(candidate)
+
+
+def main(directory, *others, expected=None, paired_base=None, base_revision=None):
     runs = [read_run(path) for path in (directory, *others)]
     for perf, _, _ in runs:
         for key, value in (expected or {}).items():
             require(perf.get(key) == value, f"expected {key} for this checkout or CI job")
+    if paired_base is not None:
+        base = [read_run(path) for path in paired_base]
+        return paired(base, runs, (base_revision, (expected or {}).get("revision")))
+    require(base_revision is None, "--paired-base")
     if others:
         return series(runs)
     perf, rows, memory = runs[0]
@@ -286,11 +353,16 @@ def main(directory, *others, expected=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directories", nargs="+", type=Path)
+    parser.add_argument("--paired-base", nargs="+", type=Path)
+    parser.add_argument("--base-revision")
     for key in ("revision", "run", "attempt", "build", "schema"):
         parser.add_argument("--expect-" + key, dest=key, type=int if key == "schema" else str)
     args = vars(parser.parse_args())
     directories = args.pop("directories")
     try:
-        main(*directories, expected={k: v for k, v in args.items() if v is not None})
+        base = args.pop("paired_base")
+        revision = args.pop("base_revision")
+        main(*directories, paired_base=base, base_revision=revision,
+             expected={k: v for k, v in args.items() if v is not None})
     except (ValueError, OSError, OverflowError) as exc:
         raise SystemExit(str(exc)) from exc

@@ -118,15 +118,24 @@ positive and negative reader fixtures before switching the CI expectations.
 
 Run the three measurement commands above sequentially into fresh directories
 per round. For an A/B comparison alternate clean checkouts on the same host
-and browser build (A1, B1, A2, B2, A3, B3). Keep the cycle counts, warm-ups
+and browser build (A1, B1, B2, A2, A3, B3, B4, A4). Keep the cycle counts, warm-ups
 and power settings fixed. For prolonged retention use `--extended --cycles 2000`
 in each round. Record interruptions and repeat failed measurements. Never
 reuse a previous JSON to fill an incomplete round.
 
 ```sh
-python3 tests/benchmark-summary.py A1 A2 A3 > baseline.md
-python3 tests/benchmark-summary.py B1 B2 B3 > candidate.md
+python3 tests/benchmark-summary.py B1 B2 B3 B4 --expect-revision "$candidate_sha" \
+  --base-revision "$baseline_sha" --paired-base A1 A2 A3 A4 > comparison.md
 ```
+
+Set both SHA variables to full commit IDs. The paired reader requires an even
+number of pairs (at least four), schema 2, 50 standard and 2,000 extended
+cycles. It checks UTC order across all reports and a common build, methodology,
+run and attempt. Each delta is candidate minus baseline within the same pair.
+Compare late slopes in both orders. If a repeated excess persists, inspect
+child counts, heap, live objects and individual samples and repeat under
+controlled load before attributing it to a change. No universal threshold
+is inferred from these observations.
 
 The series reader requires at least three distinct rounds per revision.
 Compare median, median absolute deviation (MAD) and range across round
@@ -173,14 +182,15 @@ independently of retained objects. This exercises script reloads, not physical
 memory consumption over a full browsing day.
 
 The Waterfox workflow runs the comparison on manual dispatch, the validation
-branch and Mondays (2,000 extended cycles on Mondays). Each successful run publishes three rounds
-in `run-1`, `run-2` and `run-3` directories, a combined Markdown
+branch and Mondays. Manual runs use three rounds of 200 extended cycles,
+Mondays use three of 2,000 and validation pushes use four pairs of 2,000.
+Successful runs publish numbered `run-*` directories, a combined Markdown
 summary and an artifact named `waterfox-benchmarks-<run>-<attempt>`
 with up to 90 days of retention. Match revision, OS, architecture, browser
 version/build and workload before comparing. The revision identifies HEAD,
 so local uncommitted changes are not represented by that identifier.
 On pushes to the validation branch the same runner resolves `main` once,
-measures that commit before each round and stores its JSON files under
+measures that commit first in odd pairs and last in even pairs and stores its JSON files under
 `previous/`. This keeps the reference fixed across a multi-commit change.
 
 Run `python3 tests/waterfox-layout.py /path/to/waterfox --json layout.json`
@@ -230,7 +240,13 @@ repeat focus, selection and drag checks. Restore personal settings afterwards.
 Record OS, reader and browser versions, failures and untested steps in the release notes.
 The automated checks sample specific states and cannot certify the whole UI.
 
-The validation branch also runs a disposable hosted Windows desktop with
+### Native accessibility evidence
+
+Pushes to main, the validation branch and version tags run a disposable
+GitHub-hosted Windows desktop. An explicit dispatch can repeat the probe.
+Pull requests skip the native desktop. The job verifies a fresh release,
+extracts its ZIP and runs the tests against those packaged assets
+on the isolated desktop with
 the OS high-contrast flag enabled. The pinned portable NVDA process records
 Waterfox speech sequences before synthesis using a test-only scratchpad
 plug-in and the silent driver. Inspect all four JSON files in the
@@ -239,6 +255,39 @@ return and vertical disclosure announcements. The disclosure is focused
 programmatically. The drag uses synthetic events. These probes do not
 verify pronunciation, manual keyboard reachability or subjective legibility.
 Never enable this desktop fixture in a personal session.
+
+At 200% the control test targets 512 CSS pixels. A restored window may
+enforce a wider minimum, especially with vertical tabs. The test records
+the actual width and rejects a viewport wider than 680 CSS pixels.
+The address field's available width and estimated placeholder width help
+locate possible clipping. Check the images and accessible name manually.
+The separate drag profile uses a maximized window.
+
+The successful job produces `textfox-accessibility-<commit>.zip` with the
+four JSON records, fourteen PNGs, a report and a manifest. The manifest
+binds these files to the commit, version, release ZIP digest, Actions run
+and attempt. Failed jobs keep separate diagnostics. Download the artifact
+and extract the outer Actions wrapper. Keep the inner ZIP intact. With
+the three release files in ../candidate, verify from the reviewed checkout
+using the expected run number and attempt from the Actions page.
+
+```sh
+commit=$(git rev-parse HEAD)
+python3 tools/release.py ../candidate --verify
+python3 -B tests/accessibility_evidence.py ../candidate \
+  "../textfox-accessibility-$commit.zip" --revision "$commit" \
+  --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT"
+```
+
+Compare the printed SHA-256 with the trusted job summary. The checksum
+inside the archive alone cannot authenticate its origin. Actions retention
+is temporary. Preserve the verified ZIP beside the reviewed release assets.
+To attach it after publication, run Test Sine Installer manually on the
+version tag with `attach_evidence` enabled. This repeats the matrix. Only
+the attachment job can write to releases. It verifies the existing release
+manifest and ZIP against the new evidence and refuses to replace an asset.
+Record the exact evidence SHA-256, run URL and the human review below in
+the release notes. A changed commit needs a new matching evidence package.
 
 For each authorized native session record OS build, reader and version,
 browser build and contrast theme. Use one row per combination below.
@@ -374,7 +423,8 @@ python3 tools/release.py ../candidate --verify
 (cd ../candidate && sha256sum -c SHA256SUMS)
 ```
 
-5. Attach textfox.zip, SHA256SUMS and release.json only after review. Record
+5. After review, attach textfox.zip, SHA256SUMS, release.json and the
+   [native evidence ZIP](#native-accessibility-evidence) for this commit. Record
    the tested revisions, CI links and accessibility limitations. GitHub's
    automatic source archives have different contents. Do not substitute them
    when checking the published digest.
