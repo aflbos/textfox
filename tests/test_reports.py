@@ -262,6 +262,59 @@ class ReportTests(unittest.TestCase):
                 self.run_summary(data)
             self.assertFalse(output.getvalue())
 
+    def paired_paths(self):
+        paths = ([], [])
+        for index, side in enumerate((0, 1, 1, 0, 0, 1, 1, 0)):
+            directory = self.directory / str(index)
+            directory.mkdir()
+            paths[side].append(directory)
+            for stage, (name, report) in enumerate(reports().items()):
+                report.update(schema=2, methodology="waterfox-v1", origin="github-actions",
+                              revision="ab"[side] * 40, run="123", attempt="1",
+                              utc=f"2026-12-14T12:0{index}:0{stage}+00:00")
+                if name == "performance":
+                    report["warmup"] = dict(pairs=3, stablePaints=5)
+                    for row in report["trees"]:
+                        row["setupSeconds"] = 0.1
+                else:
+                    count = 5 if name == "memory" else 200
+                    report["cycles"] = count * 10
+                    report["samples"] = [dict(report["samples"][0], cycles=n * 10, seconds=n,
+                                              resident=(100 + side * max(n - 100, 0)) * 2**20)
+                                         for n in range(count + 1)]
+                    report["deltaMiB"]["resident"] = side * max(count - 100, 0)
+                    report["slopeMiBPer100Cycles"]["resident"] = 5 * side if count == 200 else 0
+                (directory / (name + ".json")).write_text(json.dumps(report), encoding="utf-8")
+        return paths
+
+    def test_balanced_comparison(self):
+        a, b = self.paired_paths()
+        with redirect_stdout(io.StringIO()) as output:
+            summary.main(*b, paired_base=a, base_revision="a" * 40, expected={"revision": "b" * 40})
+        self.assertIn("|resident late slope|0.000, 0.000, 0.000, 0.000|10.000, 10.000", output.getvalue())
+        self.assertIn("|2|BA|B|201|0|0|1 to 1|", output.getvalue())
+
+    def test_reject_mixed_pairs(self):
+        a, b = self.paired_paths()
+        for problem in ("order", "missing", "odd", "revision", "attempt", "run", "build", "cycles"):
+            base, candidate = ([summary.read_run(p) for p in paths] for paths in (a, b))
+            if problem == "order":
+                candidate.reverse()
+            elif problem in ("missing", "odd"):
+                candidate.pop()
+                if problem == "odd":
+                    base.pop()
+            elif problem == "cycles":
+                for run in base + candidate:
+                    run[2][1]["cycles"] = 200
+            else:
+                for perf, _, memory in candidate:
+                    for report in (perf, *memory):
+                        report[problem] = "a" * 40 if problem == "revision" else "42"
+            with self.subTest(problem=problem), redirect_stdout(io.StringIO()) as output, self.assertRaises(ValueError):
+                summary.paired(base, candidate, ("a" * 40, "b" * 40))
+            self.assertFalse(output.getvalue())
+
     def test_repeated_runs(self):
         paths = []
         for index, value in enumerate((1, 2, 9)):

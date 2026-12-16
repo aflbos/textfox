@@ -118,15 +118,24 @@ positive and negative reader fixtures before switching the CI expectations.
 
 Run the three measurement commands above sequentially into fresh directories
 per round. For an A/B comparison alternate clean checkouts on the same host
-and browser build (A1, B1, A2, B2, A3, B3). Keep the cycle counts, warm-ups
+and browser build (A1, B1, B2, A2, A3, B3, B4, A4). Keep the cycle counts, warm-ups
 and power settings fixed. For prolonged retention use `--extended --cycles 2000`
 in each round. Record interruptions and repeat failed measurements. Never
 reuse a previous JSON to fill an incomplete round.
 
 ```sh
-python3 tests/benchmark-summary.py A1 A2 A3 > baseline.md
-python3 tests/benchmark-summary.py B1 B2 B3 > candidate.md
+python3 tests/benchmark-summary.py B1 B2 B3 B4 --expect-revision "$candidate_sha" \
+  --base-revision "$baseline_sha" --paired-base A1 A2 A3 A4 > comparison.md
 ```
+
+Set both SHA variables to full commit IDs. The paired reader requires an even
+number of pairs (at least four), schema 2, 50 standard and 2,000 extended
+cycles. It checks UTC order across all reports and a common build, methodology,
+run and attempt. Each delta is candidate minus baseline within the same pair.
+Compare late slopes in both orders. If a repeated excess persists, inspect
+child counts, heap, live objects and individual samples and repeat under
+controlled load before attributing it to a change. No universal threshold
+is inferred from these observations.
 
 The series reader requires at least three distinct rounds per revision.
 Compare median, median absolute deviation (MAD) and range across round
@@ -173,14 +182,15 @@ independently of retained objects. This exercises script reloads, not physical
 memory consumption over a full browsing day.
 
 The Waterfox workflow runs the comparison on manual dispatch, the validation
-branch and Mondays (2,000 extended cycles on Mondays). Each successful run publishes three rounds
-in `run-1`, `run-2` and `run-3` directories, a combined Markdown
+branch and Mondays. Manual runs use three rounds of 200 extended cycles,
+Mondays use three of 2,000 and validation pushes use four pairs of 2,000.
+Successful runs publish numbered `run-*` directories, a combined Markdown
 summary and an artifact named `waterfox-benchmarks-<run>-<attempt>`
 with up to 90 days of retention. Match revision, OS, architecture, browser
 version/build and workload before comparing. The revision identifies HEAD,
 so local uncommitted changes are not represented by that identifier.
 On pushes to the validation branch the same runner resolves `main` once,
-measures that commit before each round and stores its JSON files under
+measures that commit first in odd pairs and last in even pairs and stores its JSON files under
 `previous/`. This keeps the reference fixed across a multi-commit change.
 
 Run `python3 tests/waterfox-layout.py /path/to/waterfox --json layout.json`
