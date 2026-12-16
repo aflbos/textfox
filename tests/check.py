@@ -51,6 +51,7 @@ def main():
         raise RuntimeError("No Node tests found")
     run("node", "--test", *tests)
     run(sys.executable, "-B", "tests/test_reports.py")
+    run(sys.executable, "-B", "tests/test_accessibility_evidence.py")
 
 
 if __name__ == "__main__":

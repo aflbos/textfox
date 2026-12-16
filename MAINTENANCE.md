@@ -230,7 +230,13 @@ repeat focus, selection and drag checks. Restore personal settings afterwards.
 Record OS, reader and browser versions, failures and untested steps in the release notes.
 The automated checks sample specific states and cannot certify the whole UI.
 
-The validation branch also runs a disposable hosted Windows desktop with
+### Native accessibility evidence
+
+Pushes to main, the validation branch and version tags run a disposable
+GitHub-hosted Windows desktop. An explicit dispatch can repeat the probe.
+Pull requests skip the native desktop. The job verifies a fresh release,
+extracts its ZIP and runs the tests against those packaged assets
+on the isolated desktop with
 the OS high-contrast flag enabled. The pinned portable NVDA process records
 Waterfox speech sequences before synthesis using a test-only scratchpad
 plug-in and the silent driver. Inspect all four JSON files in the
@@ -239,6 +245,39 @@ return and vertical disclosure announcements. The disclosure is focused
 programmatically. The drag uses synthetic events. These probes do not
 verify pronunciation, manual keyboard reachability or subjective legibility.
 Never enable this desktop fixture in a personal session.
+
+At 200% the control test targets 512 CSS pixels. A restored window may
+enforce a wider minimum, especially with vertical tabs. The test records
+the actual width and rejects a viewport wider than 680 CSS pixels.
+The address field's available width and estimated placeholder width help
+locate possible clipping. Check the images and accessible name manually.
+The separate drag profile uses a maximized window.
+
+The successful job produces `textfox-accessibility-<commit>.zip` with the
+four JSON records, fourteen PNGs, a report and a manifest. The manifest
+binds these files to the commit, version, release ZIP digest, Actions run
+and attempt. Failed jobs keep separate diagnostics. Download the artifact
+and extract the outer Actions wrapper. Keep the inner ZIP intact. With
+the three release files in ../candidate, verify from the reviewed checkout
+using the expected run number and attempt from the Actions page.
+
+```sh
+commit=$(git rev-parse HEAD)
+python3 tools/release.py ../candidate --verify
+python3 -B tests/accessibility_evidence.py ../candidate \
+  "../textfox-accessibility-$commit.zip" --revision "$commit" \
+  --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT"
+```
+
+Compare the printed SHA-256 with the trusted job summary. The checksum
+inside the archive alone cannot authenticate its origin. Actions retention
+is temporary. Preserve the verified ZIP beside the reviewed release assets.
+To attach it after publication, run Test Sine Installer manually on the
+version tag with `attach_evidence` enabled. This repeats the matrix. Only
+the attachment job can write to releases. It verifies the existing release
+manifest and ZIP against the new evidence and refuses to replace an asset.
+Record the exact evidence SHA-256, run URL and the human review below in
+the release notes. A changed commit needs a new matching evidence package.
 
 For each authorized native session record OS build, reader and version,
 browser build and contrast theme. Use one row per combination below.
@@ -374,7 +413,8 @@ python3 tools/release.py ../candidate --verify
 (cd ../candidate && sha256sum -c SHA256SUMS)
 ```
 
-5. Attach textfox.zip, SHA256SUMS and release.json only after review. Record
+5. After review, attach textfox.zip, SHA256SUMS, release.json and the
+   [native evidence ZIP](#native-accessibility-evidence) for this commit. Record
    the tested revisions, CI links and accessibility limitations. GitHub's
    automatic source archives have different contents. Do not substitute them
    when checking the published digest.

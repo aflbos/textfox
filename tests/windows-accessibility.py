@@ -11,6 +11,7 @@ import runpy
 import subprocess
 import time
 
+from accessibility_evidence import NARROW_LIMIT, validate_row
 from gecko_session import gecko_profile
 from waterfox import ROOT, appearance, moves, wait_for
 
@@ -70,6 +71,20 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 """
 
 
+# Sample the unfocused placeholder while the tab has focus. Keep the text
+# out of the geometry record. Canvas width is an estimate, not a visual verdict.
+ADDRESS = """
+const input = document.getElementById("urlbar-input");
+const css = getComputedStyle(input, "::placeholder");
+const style = getComputedStyle(input);
+const ctx = document.createElementNS("http://www.w3.org/1999/xhtml", "canvas").getContext("2d");
+ctx.font = css.font || style.font || style.fontSize + " " + style.fontFamily;
+return {viewport: innerWidth, scale: devicePixelRatio,
+        available: Math.floor(input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)),
+        hint: input.placeholder ? Math.ceil(ctx.measureText(input.placeholder).width) : null};
+"""
+
+
 def matrix(root, output, plugins, scheme):
     controls = runpy.run_path(str(ROOT / "tests/gecko-accessibility.py"))["check_controls"]
     browser = root / "wf/core/waterfox.exe"
@@ -80,7 +95,9 @@ def matrix(root, output, plugins, scheme):
             orientation = "vertical" if vertical else "horizontal"
             label = f"{orientation}-{scale * 100}"
             row = dict(os=platform.platform(), scheme=scheme, nvda=(plugins / "ready").read_text(),
-                       revision=os.environ["GITHUB_SHA"], speech={}, drag=False)
+                       revision=os.environ["GITHUB_SHA"], orientation=orientation, scale=scale,
+                       run=os.environ["GITHUB_RUN_ID"], attempt=os.environ["GITHUB_RUN_ATTEMPT"],
+                       speech={}, drag=False)
             prefs = {"sidebar.verticalTabs": vertical, "sidebar.revamp": True,
                      "browser.tabs.verticalTabs.tree.enabled": True, "accessibility.force_disabled": -1,
                      "layout.css.devPixelsPerPx": str(float(scale))}
@@ -105,6 +122,7 @@ return canvas.toDataURL().split(",")[1];
 """)
                     (output / f"{label}-{step}.png").write_bytes(b64decode(png))
                 if step == "tab":
+                    row["address"] = execute(ADDRESS)
                     samples = execute(appearance.PAINTED, True)
                     row["ratios"] = {}
                     for name, (fg, bg) in samples.items():
@@ -119,11 +137,19 @@ return canvas.toDataURL().split(",")[1];
                                        command_timeout=40) as (_, _, execute):
                         row["browser"] = execute("""
 window.focus();
-window.maximize();
+if (arguments[0] && screen.availWidth > 512) {
+  window.restore();
+  window.resizeTo(512, screen.availHeight);
+} else {
+  window.maximize();
+}
 return [Services.appinfo.name, Services.appinfo.version, Services.appinfo.appBuildID];
-""")
+""", scale == 2 and not drag)
                         wait_for(lambda: execute("return [devicePixelRatio, gBrowser.tabContainer.verticalMode];"),
                                  lambda state: state == [scale, vertical], label)
+                        if scale == 2 and not drag:
+                            wait_for(lambda: execute("return innerWidth;"), lambda width: 0 < width <= NARROW_LIMIT,
+                                     "Expected a narrow 200% window")
                         row["contrast"] = execute("""
 const probe = document.createElementNS("http://www.w3.org/1999/xhtml", "span");
 probe.style.cssText = "color: CanvasText !important; background-color: Canvas !important";
@@ -142,16 +168,6 @@ return result;
                         else:
                             controls(execute, vertical, label, observe)
                             row["focus"] = True
-                            expected = {"tab": ("new tab", "selected"), "address": ("combo box",),
-                                        "menu": ("application menu",), "return": ("new tab", "selected")}
-                            if vertical:
-                                expected.update(expanded=("collapse tree", "expanded"),
-                                                collapsed=("expand tree", "collapsed"))
-                            for key, terms in expected.items():
-                                words = " ".join(" ".join(row["speech"][key]).lower().split())
-                                assert all(term in words for term in terms), (key, words)
-                            for key, ratio in row["ratios"].items():
-                                assert ratio >= (3 if key in ("navigation", "focus") else 4.5), (key, ratio)
                         # Browser chrome uses the OS palette independently of the
                         # content document forced-colors media feature.
                         assert row["contrast"]["preferred"] or row["contrast"]["forced"], row["contrast"]
@@ -161,6 +177,8 @@ return result;
                 finally:
                     (output / (label + ".json")).write_text(json.dumps(row, indent=2), encoding="utf8")
     assert not failures, failures
+    for label in sorted(output.glob("*.json")):
+        validate_row(label.stem, json.loads(label.read_bytes()))
 
 
 def main():
