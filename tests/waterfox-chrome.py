@@ -91,6 +91,7 @@ def main():
         layout.check_short_compact_window(execute, vertical=True)
         appearance.check_colors(execute)
         appearance.check_toolbar_contrast(execute)
+        appearance.check_tree_button_hover(execute)
         if args.smoke:
             return
         appearance.check_sidebar(execute)

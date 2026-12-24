@@ -136,13 +136,27 @@ return (async () => {
   };
   if (arguments[0]) {
     const tab = gBrowser.selectedTab;
-    const css = getComputedStyle(tab.querySelector(".tab-background"));
-    if (!tab.matches(":focus-visible") || css.outlineStyle !== "dashed" || parseFloat(css.outlineWidth) < 2)
-      throw Error("Missing keyboard outline");
-    ctx.clearRect(0, 0, 1, 1);
-    ctx.fillStyle = css.outlineColor;
-    ctx.fillRect(0, 0, 1, 1);
-    result.focus = [[...ctx.getImageData(0, 0, 1, 1).data], result.selected[1]];
+    if (!tab.matches(":focus-visible")) throw Error("Selected tab lacks keyboard focus");
+    const outline = (node, backdrop) => {
+      const css = getComputedStyle(node.querySelector(".tab-background"));
+      if (css.outlineStyle !== "dashed" || parseFloat(css.outlineWidth) < 2)
+        throw Error("Missing keyboard outline");
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = css.outlineColor;
+      ctx.fillRect(0, 0, 1, 1);
+      return [[...ctx.getImageData(0, 0, 1, 1).data], backdrop];
+    };
+    result.focus = outline(tab, result.selected[1]);
+    // Arrow keys mark a background tab without moving DOM focus or selection.
+    const other = gBrowser.addTrustedTab("about:blank", {skipAnimation: true});
+    gBrowser.tabContainer.setAttribute("tablist-has-focus", "");
+    other.classList.add("tablist-keyboard-focus");
+    try {
+      result["background focus"] = outline(other, sample(other.querySelector(".tab-label"))[1]);
+    } finally {
+      gBrowser.tabContainer.removeAttribute("tablist-has-focus");
+      gBrowser.removeTab(other, {animate: false});
+    }
   }
   if (status?.checkVisibility() && status.getBoundingClientRect().top < innerHeight &&
       status.getBoundingClientRect().height > 4) result.status = sample(status, true);
@@ -164,11 +178,15 @@ def check_toolbar_contrast(execute, focused=False):
              "toolbar_field": "#ffffff", "toolbar_field_text": "#111111"}
     dark_tab = {**light, "tab_selected": "#151923", "tab_text": "#dee3ed"}
     explicit = {**mixed, "toolbarColor": "#f2f3f4"}
-    for case, theme in (("light", light), ("light tab", light_tab), ("toolbar text", mixed),
-                        ("explicit toolbar", explicit), ("dark tab", dark_tab), ("dark", DARK_THEME)):
+    tab_pair = {**light_tab, "toolbar_text": "#dee3ed"}
+    # Without a theme only the outline is ours. Text and toolbars use system colors.
+    cases = (("light", light), ("light tab", light_tab), ("toolbar text", mixed),
+             ("explicit toolbar", explicit), ("tab and toolbar text", tab_pair),
+             ("dark tab", dark_tab), ("dark", DARK_THEME), *([("no theme", None)] if focused else []))
+    for case, theme in cases:
         execute(THEME_COLORS, theme)
         samples = execute(PAINTED, focused)
-        if "tab_selected" in theme:
+        if theme and "tab_selected" in theme:
             fg, bg = samples["selected"]
             assert fg[:3] == list(bytes.fromhex(theme["tab_text"][1:])), samples
             assert bg == list(bytes.fromhex(theme["tab_selected"][1:])), samples
@@ -177,9 +195,34 @@ def check_toolbar_contrast(execute, focused=False):
             assert fg[3] == 255, (name, fg)
             low, high = sorted([luminance(fg), luminance(bg)])
             ratio = (high + 0.05) / (low + 0.05)
-            assert ratio >= (3 if name in ("navigation", "focus") else 4.5), (name, theme, samples, ratio)
+            assert ratio >= (3 if name in ("navigation", "focus", "background focus") else 4.5), (name, theme, samples, ratio)
             ratios[name] = round(ratio, 2)
         print("PASS painted contrast", case, ratios)
+
+
+def check_tree_button_hover(execute):
+    execute(THEME_COLORS, DARK_THEME)
+    idle, hovered = execute("""
+const button = document.getElementById("waterfox-tree-newtab-action-button");
+button.style.setProperty("transition", "none", "important");
+const alpha = () => {
+  const canvas = document.createElementNS("http://www.w3.org/1999/xhtml", "canvas");
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = getComputedStyle(button).backgroundColor;
+  ctx.fillRect(0, 0, 1, 1);
+  return ctx.getImageData(0, 0, 1, 1).data[3];
+};
+const idle = alpha();
+InspectorUtils.addPseudoClassLock(button, ":hover");
+try {
+  return [idle, alpha()];
+} finally {
+  InspectorUtils.removePseudoClassLock(button, ":hover");
+  button.style.removeProperty("transition");
+}
+""")
+    assert idle == 0 and hovered > 0, (idle, hovered)
+    print("PASS tree new tab button highlights on hover")
 
 
 def check_colors(execute):

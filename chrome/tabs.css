@@ -106,8 +106,9 @@ box#vertical-tabs {
 @media not -moz-pref("sidebar.visibility", "expand-on-hover") {
   #vertical-tabs > #tabbrowser-tabs[orient="vertical"][expanded] > #pinned-tabs-container {
     --textfox-pinned-tile-size: calc(clamp(48px, 28cqi, 72px) * var(--textfox-tab-content-scale));
-    --tab-pinned-min-width-expanded: calc(var(--textfox-pinned-tile-size) + 2 * var(--tab-pinned-margin-inline-expanded)) !important;
-    --tab-height-with-margin-padding: calc(var(--textfox-pinned-tile-size) + 2 * var(--tab-block-margin) + 5px) !important;
+    /* Firefox 162 renamed both margins. Waterfox and ESR keep the old names. */
+    --tab-pinned-min-width-expanded: calc(var(--textfox-pinned-tile-size) + 2 * var(--tab-margin-inline-pinned-expanded, var(--tab-pinned-margin-inline-expanded))) !important;
+    --tab-height-with-margin-padding: calc(var(--textfox-pinned-tile-size) + 2 * var(--tab-margin-block, var(--tab-block-margin)) + 5px) !important;
 
     > .tabbrowser-tab[pinned] > .tab-stack {
       > .tab-background {
@@ -139,7 +140,7 @@ box#vertical-tabs {
 #tabbrowser-tabs[orient="vertical"]:not([expanded])
   .tabbrowser-tab:not(tab-split-view-wrapper > *) {
   &:not([pinned]) > .tab-stack {
-    min-block-size: calc(var(--tab-min-height) + 2 * var(--tab-block-margin));
+    min-block-size: calc(var(--tab-min-height) + 2 * var(--tab-margin-block, var(--tab-block-margin)));
   }
 
   > .tab-stack > .tab-background {
@@ -174,8 +175,9 @@ tab-group {
   background-color: color-mix(in srgb, var(--lwt-text-color, CanvasText) 12%, var(--tf-bg)) !important;
 }
 
-/* When only toolbar text is specified, Gecko can inherit it onto a dark frame. */
-:root[lwtheme][style*="--toolbar-text-color:"]:not([style*="--toolbar-background-color:"], [style*="--tab-selected-textcolor:"])
+/* When only toolbar text is specified, Gecko can inherit it onto a dark frame.
+   Newer Firefox writes a theme's tab text as --tab-text-color-selected. */
+:root[lwtheme][style*="--toolbar-text-color:"]:not([style*="--toolbar-background-color:"], [style*="--tab-selected-textcolor:"], [style*="--tab-text-color-selected:"])
   #tabbrowser-tabs .tabbrowser-tab[visuallyselected] .tab-label {
   color: var(--lwt-text-color, CanvasText) !important;
 }
@@ -195,6 +197,17 @@ tab-group {
 #tabbrowser-tabs[tablist-has-focus] .tablist-keyboard-focus > .tab-stack > .tab-background {
   outline: 2px dashed var(--focus-outline-color, currentColor) !important;
   outline-offset: -5px !important;
+}
+
+/* The browser's focus color can be the system accent, which has no guaranteed
+   contrast with a theme's frame. Follow the tab's text instead. */
+:root[lwtheme] #tabbrowser-tabs .tabbrowser-tab > .tab-stack > .tab-background {
+  outline-color: currentColor !important;
+}
+
+:root[lwtheme]:not([style*="--tab-background-color-selected:"], [style*="--toolbar-background-color:"])
+  #tabbrowser-tabs .tabbrowser-tab[visuallyselected] > .tab-stack > .tab-background {
+  outline-color: var(--lwt-text-color, CanvasText) !important;
 }
 
 :root[lwtheme]:is([style*="--tab-background-color-selected:"], [style*="--toolbar-background-color:"])
