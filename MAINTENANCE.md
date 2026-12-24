@@ -7,6 +7,7 @@
 | Waterfox on Windows, Gecko 153.9.0, build 20261205165715 | Local full and smoke runs, horizontal and vertical tabs, tree moves, groups, loading and unloading the three scripts | Headless disposable profiles. The main suite simulates script loading. The separate Sine 2.3.4.1c panel test uses local Git archives. |
 | Waterfox 6.7.9 and 6.7.10 on Ubuntu 24.04 x86-64 | CI target pinned by archive SHA-256 in `.github/workflows/waterfox-smoke.yml` | Check the workflow result for the revision you intend to install. |
 | Firefox and Firefox ESR from locked nixpkgs | Linux CI tests the source theme directly and the NixOS wrapper separately | No Waterfox tree or status features. Check the version printed by the job. |
+| Latest Firefox and Waterfox releases | Weekly and release-tag CI downloads whatever each vendor currently ships, in `.github/workflows/current-browsers.yml` | Reports new breakage. A failure can come from the browser rather than from the tested commit. |
 | Bash on Linux and macOS | Profile installer CI, including upgrades and rollback | Local Windows checks use Git Bash. |
 | Windows PowerShell and PowerShell 7 | Local Sine installer regression tests in temporary profiles | Verify the Sine panel separately. |
 | Home Manager and NixOS | Linux CI builds against the flake lock and pinned Home Manager input | CI starts the NixOS module’s wrapped Firefox on Linux, verifies the two digests and checks the second launch. |
@@ -37,7 +38,10 @@ Node test and the Python report and publication tests. Stage new files before ch
 build checks run in the Nix workflow. On Windows also run
 `./tests/sine-installer.ps1` in both Windows PowerShell and PowerShell 7.
 
-Both browser workflows run Mondays at 05:17 UTC and support manual dispatch.
+Both pinned browser workflows run Mondays at 05:17 UTC and support manual dispatch.
+`current-browsers.yml` runs at 05:47 UTC against the latest Firefox and
+Waterfox. When only that workflow fails, look for renamed browser internals
+and keep the old names as fallbacks while a pinned browser still uses them.
 The Waterfox matrix verifies both pinned archives and tests them independently.
 Only 6.7.9 produces the historical benchmark series. Test source CSS and
 AutoConfig against Firefox and Firefox ESR using the same flake lock.
@@ -220,7 +224,8 @@ versus selection, reduced motion, compact windows and light and dark themes. Run
 `python3 tests/browser-accessibility.py /path/to/browser` with either browser.
 At 100% and 200%, check the selected label and address field against sampled
 painted backgrounds (4.5 to 1), plus the menu button and keyboard focus ring
-(3 to 1). The Waterfox vertical suite also samples the visible status bar.
+(3 to 1). A dark system accent is forced so the ring cannot depend on it. The
+same command checks the expanded pinned tab grid. The Waterfox vertical suite also samples the visible status bar.
 Run `python3 tests/gecko-accessibility.py /path/to/waterfox` to check
 both tab orientations at 100% and 200% in emulated forced colors. Each case
 verifies the effective scale and orientation, accessible names and roles,
