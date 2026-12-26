@@ -50,11 +50,14 @@ def main():
     if not args.smoke:
         check_legacy_config(browser)
     tab_height = "return gBrowser.selectedTab.getBoundingClientRect().height;"
-    with gecko_profile(browser, theme_dir=ROOT) as (_, _, execute):
+    # Automation otherwise leaves the new tab page empty.
+    feeds = {"browser.newtabpage.activity-stream.testing.shouldInitializeFeeds": True}
+    with gecko_profile(browser, theme_dir=ROOT, preferences=feeds) as (_, _, execute):
         assert not execute("return Services.prefs.getBoolPref('sidebar.verticalTabs', false);")
         assert execute(tab_height) > 0, "Selected horizontal tab is invisible in a fresh profile"
         layout.check_tab_states(execute, "horizontal")
         moves.check_native_group_colors(execute, "horizontal")
+        moves.check_painted_group_colors(execute, "horizontal")
         layout.check_density(execute)
         execute("document.documentElement.style.setProperty('--tf-display-horizontal-tabs', 'none');")
         assert execute(tab_height) == 0, "Explicit horizontal tab override was ignored"
@@ -75,6 +78,8 @@ def main():
             moves.check_tab_move_menu(execute, "horizontal")
             moves.check_native_moves_across_groups(execute)
         appearance.check_content_isolation(execute)
+        appearance.check_newtab_search(execute)
+        appearance.check_compact_logo(execute)
     with gecko_profile(browser, preferences=PREFERENCES, theme_dir=ROOT) as (_, _, execute):
         info = execute("return [Services.appinfo.name, Services.appinfo.version];")
         if info[0].lower() != "waterfox":
@@ -84,13 +89,18 @@ def main():
         assert execute("return document.getElementById('TabsToolbar').getBoundingClientRect().height;") == 0
         layout.check_tab_states(execute, "vertical")
         moves.check_native_group_colors(execute, "vertical")
+        moves.check_painted_group_colors(execute, "vertical")
         sine.check_missing_tree_methods(execute)
         sine.check_sine_script_lifecycle(execute)
         layout.check_density(execute, vertical=True)
         sine.check_sine_urlbar_and_status(execute)
+        sine.check_sine_trust_indicator(execute)
         layout.check_short_compact_window(execute, vertical=True)
         appearance.check_colors(execute)
         appearance.check_toolbar_contrast(execute)
+        appearance.check_field_contrast(execute)
+        appearance.check_neutral_status_contrast(execute)
+        appearance.check_side_panel_frame(execute)
         appearance.check_tree_button_hover(execute)
         if args.smoke:
             return

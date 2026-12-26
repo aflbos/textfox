@@ -17,6 +17,8 @@
   border: var(--border-width) solid var(--tf-border) !important;
   border-radius: var(--tf-rounding);
   background-color: transparent !important;
+  /* Resolve system colors in the same scheme as the background behind the bar. */
+  color-scheme: inherit !important;
   color: var(--tf-statusbar-text) !important;
   transition: border-color var(--tf-border-transition) !important;
   &:hover,

@@ -97,35 +97,39 @@ return {
 
 # Sample the actual backdrop after transitions, including composited layers.
 # Use the most frequent pixel in the inner strip to exclude glyphs and edges.
-PAINTED = """
+SAMPLE = """
+const canvas = document.createElementNS("http://www.w3.org/1999/xhtml", "canvas");
+const ctx = canvas.getContext("2d", {willReadFrequently: true});
+function sample(node, toolbar = false) {
+  const box = node.getBoundingClientRect();
+  const width = Math.min(80, Math.floor(box.width) - 4);
+  const height = Math.min(10, Math.floor(box.height) - 4);
+  if (width <= 0 || height <= 0) throw new Error("Empty contrast sample: " + node.localName);
+  canvas.width = width;
+  canvas.height = height;
+  const left = Math.round(box.x + (box.width - width) / 2);
+  const top = Math.round(box.y + (toolbar ? 3 : (box.height - height) / 2));
+  ctx.drawWindow(window, left, top, width, height, "transparent", 1);
+  const pixels = ctx.getImageData(0, 0, width, height).data;
+  const counts = new Map();
+  for (let i = 0; i < pixels.length; i += 4) {
+    if (pixels[i + 3] !== 255) continue;
+    const key = pixels.slice(i, i + 3).join(",");
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  const [rgb] = [...counts].sort((a, b) => b[1] - a[1])[0];
+  const color = getComputedStyle(node).color;
+  ctx.clearRect(0, 0, 1, 1);
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, 1, 1);
+  return [[...ctx.getImageData(0, 0, 1, 1).data], rgb.split(",").map(Number)];
+}
+"""
+
+
+PAINTED = SAMPLE + """
 return (async () => {
   await new Promise(resolve => window.setTimeout(resolve, 400));
-  const canvas = document.createElementNS("http://www.w3.org/1999/xhtml", "canvas");
-  const ctx = canvas.getContext("2d", {willReadFrequently: true});
-  function sample(node, toolbar = false) {
-    const box = node.getBoundingClientRect();
-    const width = Math.min(80, Math.floor(box.width) - 4);
-    const height = Math.min(10, Math.floor(box.height) - 4);
-    if (width <= 0 || height <= 0) throw new Error("Empty contrast sample: " + node.localName);
-    canvas.width = width;
-    canvas.height = height;
-    const left = Math.round(box.x + (box.width - width) / 2);
-    const top = Math.round(box.y + (toolbar ? 3 : (box.height - height) / 2));
-    ctx.drawWindow(window, left, top, width, height, "transparent", 1);
-    const pixels = ctx.getImageData(0, 0, width, height).data;
-    const counts = new Map();
-    for (let i = 0; i < pixels.length; i += 4) {
-      if (pixels[i + 3] !== 255) continue;
-      const key = pixels.slice(i, i + 3).join(",");
-      counts.set(key, (counts.get(key) || 0) + 1);
-    }
-    const [rgb] = [...counts].sort((a, b) => b[1] - a[1])[0];
-    const color = getComputedStyle(node).color;
-    ctx.clearRect(0, 0, 1, 1);
-    ctx.fillStyle = color;
-    ctx.fillRect(0, 0, 1, 1);
-    return [[...ctx.getImageData(0, 0, 1, 1).data], rgb.split(",").map(Number)];
-  }
   const menu = document.getElementById("PanelUI-menu-button");
   const status = document.getElementById("status-bar");
   const selected = gBrowser.selectedTab.querySelector(".tab-label");
@@ -171,6 +175,11 @@ def luminance(rgb):
     return sum(c * weight for c, weight in zip(linear, (0.2126, 0.7152, 0.0722)))
 
 
+def contrast(fg, bg):
+    low, high = sorted([luminance(fg), luminance(bg)])
+    return round((high + 0.05) / (low + 0.05), 2)
+
+
 def check_toolbar_contrast(execute, focused=False):
     light = {**DARK_THEME, "accentcolor": "#eff4fb", "textcolor": "#374260"}
     light_tab = {**DARK_THEME, "tab_selected": "#ffffff", "tab_text": "#111111"}
@@ -193,11 +202,112 @@ def check_toolbar_contrast(execute, focused=False):
         ratios = {}
         for name, (fg, bg) in samples.items():
             assert fg[3] == 255, (name, fg)
-            low, high = sorted([luminance(fg), luminance(bg)])
-            ratio = (high + 0.05) / (low + 0.05)
+            ratio = contrast(fg, bg)
             assert ratio >= (3 if name in ("navigation", "focus", "background focus") else 4.5), (name, theme, samples, ratio)
-            ratios[name] = round(ratio, 2)
+            ratios[name] = ratio
         print("PASS painted contrast", case, ratios)
+
+
+def check_field_contrast(execute):
+    """Themes often omit the address field colors, which Textfox replaces."""
+    execute("""
+return (async () => {
+  const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs");
+  for (const name of ["one", "two"]) {
+    await PlacesUtils.bookmarks.insert({parentGuid: PlacesUtils.bookmarks.unfiledGuid,
+      title: "textfoxcontrast " + name, url: "https://example.invalid/" + name});
+  }
+  gBrowser.selectedTab = gBrowser.addTrustedTab("data:text/html,<title>Fields</title>");
+  const findbar = await gFindBarPromise;
+  findbar.open();
+  findbar._findField.value = "Textfox";
+  return true;
+})();
+""")
+    wait_for(lambda: execute('return gURLBar.getAttribute("pageproxystate");'),
+             lambda state: state == "valid", "address bar did not reach a valid page")
+    minimal_light = {**DARK_THEME, "accentcolor": "#eff4fb", "textcolor": "#374260"}
+    fields = {"toolbar_field": "#ffffff", "toolbar_field_text": "#111111"}
+    toolbar = {"toolbarColor": "#f2f3f4", "toolbar_text": "#111111"}
+    for case, theme in (("dark frame", DARK_THEME), ("light frame", minimal_light),
+                        ("dark frame with light field", {**DARK_THEME, **fields}),
+                        ("light frame with dark field", {
+                            **minimal_light, "toolbar_field": "#151923", "toolbar_field_text": "#dee3ed"}),
+                        ("dark frame with light toolbar", {**DARK_THEME, **toolbar})):
+        execute(THEME_COLORS, theme)
+        samples = execute(SAMPLE + """
+return (async () => {
+  const pause = ms => new Promise(resolve => window.setTimeout(resolve, ms));
+  await pause(400);
+  // The automation stripes would hide the field's real backdrop.
+  document.documentElement.removeAttribute("remotecontrol");
+  const result = {find: sample(gFindBar._findField)};
+  const trust = document.getElementById("trust-label");
+  if (trust?.getClientRects().length) result.trust = sample(trust);
+  gURLBar.focus();
+  await gURLBar.search("textfoxcontrast");
+  let title;
+  for (let i = 0; i < 50 && !title; i++) {
+    await pause(100);
+    title = [...document.querySelectorAll("#urlbar .urlbarView-row:not([selected]) .urlbarView-title")]
+      .find(node => node.textContent.includes("textfoxcontrast") && node.checkVisibility());
+  }
+  if (!title) throw Error("Missing address bar suggestion");
+  await pause(300);
+  result.suggestion = sample(title);
+  result.address = sample(title.closest(".urlbarView-row").querySelector(".urlbarView-url"));
+  // Group headings are generated content with a color of their own.
+  const heading = document.querySelector("#urlbar .urlbarView-row[label]");
+  if (heading) {
+    const [, backdrop] = result.suggestion;
+    ctx.clearRect(0, 0, 1, 1);
+    ctx.fillStyle = getComputedStyle(heading, "::before").color;
+    ctx.fillRect(0, 0, 1, 1);
+    result.heading = [[...ctx.getImageData(0, 0, 1, 1).data], backdrop];
+  }
+  gURLBar.view.close();
+  gURLBar.handleRevert();
+  gBrowser.selectedBrowser.focus();
+  return result;
+})();
+""")
+        ratios = {name: contrast(*pair) for name, pair in samples.items()}
+        assert min(ratios.values()) >= 4.5, (case, ratios, samples)
+        print("PASS address and find field contrast", case, ratios)
+    execute("gFindBar.close(); gBrowser.removeTab(gBrowser.selectedTab, {animate: false});")
+
+
+def check_neutral_status_contrast(execute):
+    execute('Services.prefs.setStringPref("textfox.sine.statusbarColor", "neutral");')
+    try:
+        for case, theme in (("dark", DARK_THEME),
+                            ("light", {**DARK_THEME, "accentcolor": "#eff4fb", "textcolor": "#374260"})):
+            execute(THEME_COLORS, theme)
+            ratio = contrast(*execute(PAINTED)["status"])
+            assert ratio >= 4.5, (case, ratio)
+            print("PASS neutral status bar contrast", case, ratio)
+    finally:
+        execute('Services.prefs.clearUserPref("textfox.sine.statusbarColor");')
+
+
+def check_side_panel_frame(execute):
+    execute(THEME_COLORS, DARK_THEME)
+    execute("return SidebarController.show('viewHistorySidebar').then(() => true);")
+    frame = """
+const read = id => {
+  const css = getComputedStyle(document.getElementById(id));
+  return [css.borderTopWidth, css.borderTopColor];
+};
+const box = document.getElementById("sidebar-box");
+const css = getComputedStyle(box);
+return {panel: read("sidebar-box"), page: read("tabbrowser-tabbox"), overflow: css.overflow,
+        title: getComputedStyle(box, "::before").display};
+"""
+    wait_for(lambda: execute(frame),
+             lambda item: item["panel"] == item["page"] and item["overflow"] == "visible" and item["title"] == "flex",
+             "side panel frame and title")
+    execute("SidebarController.hide();")
+    print("PASS side panel shows its full title and the same frame as the page")
 
 
 def check_tree_button_hover(execute):
@@ -425,6 +535,59 @@ for (const area of ["menu", "sidebar", "statusbar"]) {{
 }}
 """)
     print("PASS independent active and neutral colors for menus, sidebar and status bar")
+
+
+def check_compact_logo(execute):
+    execute("window.resizeTo(760, 700);")
+    wait_for(lambda: execute("return window.innerWidth;"), lambda w: w < 800, "compact window")
+    for url in ("about:newtab", "about:home"):
+        visible = execute("""
+return new Promise(resolve => {
+  const deadline = performance.now() + 5000;
+  function check() {
+    const logo = document.querySelector(".logo-and-wordmark .wordmark");
+    if (logo?.clientWidth && logo.clientHeight &&
+        getComputedStyle(logo, "::before").content.startsWith('"')) {
+      resolve(true);
+    } else if (performance.now() >= deadline) {
+      resolve(false);
+    } else {
+      setTimeout(check, 50);
+    }
+  }
+  check();
+});
+""", content_url=url)
+        assert visible, f"Missing Textfox logo in compact {url}"
+    print("PASS compact home and new tab pages show the Textfox logo")
+
+
+def check_newtab_search(execute):
+    for url in ("about:newtab", "about:home"):
+        field = execute("""
+return new Promise(resolve => {
+  const deadline = performance.now() + 5000;
+  function check() {
+    // Newer versions keep the button in the shadow tree of a custom element.
+    const button = document.querySelector(".search-wrapper .search-handoff-button") ??
+      document.querySelector("content-search-handoff-ui")?.shadowRoot?.querySelector(".search-handoff-button");
+    if (button?.clientWidth || performance.now() >= deadline) {
+      const css = button && getComputedStyle(button);
+      resolve(css && {background: css.backgroundColor, icon: css.backgroundImage.startsWith("url("),
+                      page: getComputedStyle(document.body).backgroundColor,
+                      width: css.borderTopWidth, border: css.borderTopColor, radius: css.borderTopLeftRadius});
+    } else {
+      setTimeout(check, 50);
+    }
+  }
+  check();
+});
+""", content_url=url)
+        assert field, f"Missing search field in {url}"
+        assert "rgba(0, 0, 0, 0)" not in (field["background"], field["border"]), (url, field)
+        assert field["background"] != field["page"] and field["icon"], (url, field)
+        assert field["width"] == "2px" and field["radius"] == "0px", (url, field)
+    print("PASS home and new tab search fields keep their fill, icon and Textfox frame")
 
 
 def check_content_isolation(execute, expected_width="2px"):

@@ -14,6 +14,16 @@
   display: var(--tf-display-urlbar-indicators, revert);
 }
 
+/* The trust icon replaces the shield and the lock. Hide it on ordinary secure
+   pages only, so connection, certificate and breach warnings stay visible.
+   Repeat the browser's own conditions because revert would drop them. */
+@media -moz-pref("browser.urlbar.trustPanel.featureGate") {
+  .urlbar-input-container[pageproxystate="valid"]
+    > #trust-icon-container:not(.chickletShown, .insecure, .breached, .warning) {
+    display: var(--tf-display-urlbar-indicators, inline-flex) !important;
+  }
+}
+
 /* configurable navigation buttons */
 #back-button,
 #forward-button {

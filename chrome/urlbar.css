@@ -5,13 +5,25 @@
   text-align: center;
 }
 
-/* The transparent field shares its backdrop with the toolbar. */
-:root[lwtheme] #urlbar-input {
+/* The transparent field shares its backdrop with the toolbar, so ignore the
+   theme's field colors and color scheme. */
+:root[lwtheme] #urlbar {
+  color-scheme: inherit !important;
+}
+
+:root[lwtheme] :is(#urlbar, #urlbar-input) {
   color: var(--lwt-text-color, CanvasText) !important;
 }
 
-:root[lwtheme][style*="--toolbar-background-color:"] #urlbar-input {
+:root[lwtheme][style*="--toolbar-background-color:"] :is(#urlbar, #urlbar-input) {
   color: var(--toolbar-text-color, CanvasText) !important;
+}
+
+/* The results sit on the frame color instead. Group headings and result
+   buttons read the focused field color directly. */
+:root[lwtheme] .urlbarView {
+  --toolbar-field-text-color-focus: var(--lwt-text-color, CanvasText) !important;
+  color: var(--lwt-text-color, CanvasText) !important;
 }
 
 #urlbar-background, .urlbar-background {

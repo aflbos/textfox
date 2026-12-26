@@ -6,19 +6,20 @@
     &.darkWallpaper {
       color-scheme: dark !important;
     }
+    /* The wallpaper color is only defined while a wallpaper is active. */
     --newtab-background-color-secondary: color-mix(
       in srgb,
-      var(--newtab-wallpaper-color) 90%,
+      var(--newtab-wallpaper-color, var(--newtab-background-color)) 90%,
       var(--newtab-contextual-text-primary-color)
     ) !important;
     --newtab-border-color: color-mix(
       in srgb,
-      var(--newtab-wallpaper-color) 50%,
+      var(--newtab-wallpaper-color, var(--newtab-background-color)) 50%,
       var(--newtab-contextual-text-primary-color)
     ) !important;
     --newtab-element-hover-color: color-mix(
       in srgb,
-      var(--newtab-wallpaper-color) 70%,
+      var(--newtab-wallpaper-color, var(--newtab-background-color)) 70%,
       var(--newtab-contextual-text-primary-color)
     ) !important;
 
@@ -30,12 +31,18 @@
     .logo {
       display: none !important;
     }
+    /* Nova hides the wordmark in narrow windows along with our ASCII logo. */
     .wordmark {
+      display: block !important;
+      height: auto !important;
+      margin-inline-start: 0 !important;
       background: unset !important;
       width: unset !important;
       &::before {
         content: var(--tf-newtab-logo);
         white-space: pre-wrap;
+        text-align: start;
+        line-height: 1.15;
         display: block;
         color: var(--newtab-contextual-text-primary-color);
         font-size: var(--tf-font-size);
@@ -45,15 +52,15 @@
   }
 
   /* search bar */
-  .search-wrapper {
-    .search-handoff-button,
-    input {
-      border: var(--tf-border-width) solid var(--newtab-border-color) !important;
-      border-radius: var(--tf-rounding) !important;
-      box-shadow: none !important;
-      &:hover {
-        background-color: var(--newtab-element-hover-color) !important;
-      }
+  /* Newer versions render the button in a shadow tree, out of reach of
+     selectors that start at the page wrapper. */
+  .search-handoff-button,
+  .search-wrapper input {
+    border: var(--tf-border-width) solid var(--newtab-border-color) !important;
+    border-radius: var(--tf-rounding) !important;
+    box-shadow: none !important;
+    &:hover {
+      background-color: var(--newtab-element-hover-color) !important;
     }
   }
 

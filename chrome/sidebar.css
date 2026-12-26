@@ -23,8 +23,10 @@
   font-size: unset !important;
   margin: var(--textfox-frame-gap);
   padding: calc(8px * var(--tf-density)) !important;
-  border: var(--border-width) solid var(--tf-border);
+  border: var(--border-width) solid var(--tf-border) !important;
   border-radius: var(--tf-rounding) !important;
+  /* Nova clips its blocks, which would cut the title that sits on the frame. */
+  overflow: visible !important;
   transition: border-color var(--tf-border-transition);
   background: var(--tf-sidebar-background) !important;
   color: var(--tf-sidebar-text) !important;

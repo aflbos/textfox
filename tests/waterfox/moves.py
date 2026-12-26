@@ -1,6 +1,10 @@
 """Waterfox moves checks."""
 
 from . import DRAG_EVENTS, chrome_script, wait_for
+from .appearance import DARK_THEME, THEME_COLORS
+
+
+GROUP_COLORS = ("blue", "purple", "cyan", "orange", "yellow", "pink", "green", "gray", "red")
 
 
 def check_tab_drop_position(execute, orientation):
@@ -164,6 +168,71 @@ try {
     assert state["distinct"] and state["guidesMatch"], state
     assert state["original"] != state["border"] == state["guide"], state
     print(f"PASS native group colors apply to tab frames and guides ({orientation})")
+
+
+def check_painted_group_colors(execute, orientation):
+    """Compare pixels, because an outline can cover a border with the right computed color."""
+    execute("""
+return (async () => {
+  window.textfoxGroupTabs = {};
+  for (const color of arguments[0]) {
+    const tab = gBrowser.addTrustedTab("about:blank", { skipAnimation: true });
+    tab.style.setProperty("--tf-border-transition", "0s");
+    gBrowser.addTabGroup([tab], { color, label: color, insertBefore: tab });
+    window.textfoxGroupTabs[color] = tab;
+  }
+  await new Promise(resolve => window.setTimeout(resolve, 400));
+  return true;
+})();
+""", GROUP_COLORS)
+    light = {**DARK_THEME, "accentcolor": "#eff4fb", "textcolor": "#374260"}
+    try:
+        for case, theme in (("no theme", None), ("dark", DARK_THEME), ("light", light)):
+            execute(THEME_COLORS, theme)
+            frames = execute("""
+return (async () => {
+  await new Promise(resolve => window.setTimeout(resolve, 300));
+  const canvas = document.createElementNS("http://www.w3.org/1999/xhtml", "canvas");
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  const rgb = color => {
+    canvas.width = canvas.height = 1;
+    ctx.fillStyle = color;
+    ctx.fillRect(0, 0, 1, 1);
+    return [...ctx.getImageData(0, 0, 1, 1).data.slice(0, 3)].join();
+  };
+  const result = {};
+  for (const [name, tab] of Object.entries(window.textfoxGroupTabs)) {
+    // Stay clear of the fade at the edges of an overflowing tab strip.
+    tab.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+    await new Promise(resolve => window.setTimeout(resolve, 50));
+    const background = tab.querySelector(".tab-background");
+    const css = getComputedStyle(background);
+    const expected = rgb(css.borderTopColor);
+    const text = rgb(css.color);
+    // Cross the top edge away from the icon, label and rounded corners.
+    const box = background.getBoundingClientRect();
+    canvas.width = 1;
+    canvas.height = 7;
+    ctx.drawWindow(window, Math.round(box.x + box.width / 2), Math.round(box.y) - 3, 1, 7, "white", 1);
+    const data = ctx.getImageData(0, 0, 1, 7).data;
+    const painted = Array.from({ length: 7 }, (_, i) => [...data.slice(i * 4, i * 4 + 3)].join());
+    result[name] = { expected, text, painted };
+  }
+  return result;
+})();
+""")
+            for name, frame in frames.items():
+                assert frame["expected"] in frame["painted"], (orientation, case, name, frame)
+                assert frame["text"] not in frame["painted"], (orientation, case, name, frame)
+            colors = {frame["expected"] for frame in frames.values()}
+            assert len(colors) == len(GROUP_COLORS), (orientation, case, colors)
+    finally:
+        execute("""
+for (const tab of Object.values(window.textfoxGroupTabs)) gBrowser.removeTab(tab, { animate: false });
+delete window.textfoxGroupTabs;
+""")
+        execute(THEME_COLORS, None)
+    print(f"PASS all nine group colors are painted on tab frames with and without a theme ({orientation})")
 
 
 def check_native_moves_across_groups(execute):

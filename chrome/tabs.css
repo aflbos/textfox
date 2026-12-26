@@ -200,18 +200,24 @@ tab-group {
 }
 
 /* The browser's focus color can be the system accent, which has no guaranteed
-   contrast with a theme's frame. Follow the tab's text instead. */
-:root[lwtheme] #tabbrowser-tabs .tabbrowser-tab > .tab-stack > .tab-background {
+   contrast with a theme's frame. Follow the tab's text instead. Match focused
+   tabs only: every tab has a transparent outline that would otherwise cover
+   the group and tree colors on the frame. */
+:root[lwtheme]
+  .tabbrowser-tab:is(:focus-visible, #tabbrowser-tabs[tablist-has-focus] .tablist-keyboard-focus)
+  > .tab-stack > .tab-background {
   outline-color: currentColor !important;
 }
 
 :root[lwtheme]:not([style*="--tab-background-color-selected:"], [style*="--toolbar-background-color:"])
-  #tabbrowser-tabs .tabbrowser-tab[visuallyselected] > .tab-stack > .tab-background {
+  .tabbrowser-tab[visuallyselected]:is(:focus-visible, #tabbrowser-tabs[tablist-has-focus] .tablist-keyboard-focus)
+  > .tab-stack > .tab-background {
   outline-color: var(--lwt-text-color, CanvasText) !important;
 }
 
 :root[lwtheme]:is([style*="--tab-background-color-selected:"], [style*="--toolbar-background-color:"])
-  #tabbrowser-tabs .tabbrowser-tab[visuallyselected] > .tab-stack > .tab-background {
+  .tabbrowser-tab[visuallyselected]:is(:focus-visible, #tabbrowser-tabs[tablist-has-focus] .tablist-keyboard-focus)
+  > .tab-stack > .tab-background {
   outline-color: var(--tab-selected-textcolor, var(--tab-selected-text-color, currentColor)) !important;
   outline-color: contrast-color(var(--tab-background-color-selected)) !important;
 }

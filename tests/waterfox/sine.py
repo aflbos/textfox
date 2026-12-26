@@ -213,6 +213,44 @@ Services.prefs.clearUserPref("textfox.sine.discreetStatusBar");
     print("PASS separate address bar indicators and actions, and borderless status bar")
 
 
+def check_sine_trust_indicator(execute):
+    if not execute("""
+return !!document.getElementById("trust-icon-container") &&
+  Services.prefs.getBoolPref("browser.urlbar.trustPanel.featureGate", false);
+"""):
+        print("SKIP trust indicator is not available in this version")
+        return
+    execute("""
+gBrowser.selectedBrowser.loadURI(Services.io.newURI("data:text/html,<title>Trust</title>"), {
+  triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal(),
+});
+""")
+    wait_for(lambda: execute('return gURLBar.getAttribute("pageproxystate");'),
+             lambda state: state == "valid", "address bar did not reach a valid page")
+    # Model each connection state on the real element without network access.
+    read = """
+const icon = document.getElementById("trust-icon-container");
+const saved = icon.className;
+const shown = Object.fromEntries(["secure", "secure inactive", "insecure", "secure breached", "secure warning",
+                                  "secure chickletShown"].map(state => {
+  icon.className = state;
+  return [state, getComputedStyle(icon).display !== "none"];
+}));
+icon.className = saved;
+return shown;
+"""
+    before = execute(read)
+    assert before.pop("secure chickletShown") is False and all(before.values()), before
+    execute('Services.prefs.setBoolPref("textfox.sine.hideUrlbarIndicators", true);')
+    hidden = {"secure": False, "secure inactive": False, "insecure": True, "secure breached": True,
+              "secure warning": True, "secure chickletShown": False}
+    wait_for(lambda: execute(read), lambda shown: shown == hidden, "trust indicator states")
+    execute('Services.prefs.clearUserPref("textfox.sine.hideUrlbarIndicators");')
+    wait_for(lambda: execute(read), lambda shown: shown == {**before, "secure chickletShown": False},
+             "trust indicator defaults")
+    print("PASS hiding indicators removes the trust icon and keeps connection warnings")
+
+
 def check_sine_area_titles(execute, *, vertical=False):
     def read():
         return execute("""

@@ -36,6 +36,11 @@ findbar {
   background: var(--tf-bg) !important;
 }
 
+/* Pair the frame background with its text instead of the theme's field text. */
+:root[lwtheme] .findbar-textbox {
+  color: var(--lwt-text-color, CanvasText) !important;
+}
+
 .findbar-container>checkbox {
   text-transform: var(--tf-text-transform);
 }

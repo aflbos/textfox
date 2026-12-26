@@ -145,7 +145,10 @@ em `about:config` e reinicie o Waterfox.
 >   Também é possível ocultar os títulos e os atalhos da barra lateral
 >   e desativar as animações do Textfox. Os menus de contexto mantêm os cantos
 >   retos. As ações da barra de endereços ficam em um controle separado dos
->   indicadores de proteção e contêiner. A barra de status pode ser exibida sem
+>   indicadores de proteção e contêiner. Nas versões em que o escudo e o cadeado
+>   formam um único ícone, ocultar os indicadores remove esse ícone nas páginas
+>   seguras. Os avisos de conexão não segura, de certificado e de vazamento de
+>   dados continuam visíveis. A barra de status pode ser exibida sem
 >   moldura e sem título, com os controles e o texto de status disponíveis.
 >   Com as abas em árvore e a lateral expandida, as guias contínuas seguem o
 >   recuo de cada nível. Elas podem usar a cor da árvore, usar a cor de destaque
